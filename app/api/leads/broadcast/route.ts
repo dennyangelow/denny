@@ -1,4 +1,22 @@
-// app/api/leads/broadcast/route.ts — v3
+// app/api/leads/broadcast/route.ts — v5
+//
+// ПОПРАВКИ v5 — изпращане на ПОРЦИИ (работи за хиляди абонати):
+//   Заявката обработва най-много CHUNK абоната (от `offset`) и връща
+//   nextOffset. Админ панелът (LeadsTab v-chunked) вика маршрута в цикъл,
+//   докато nextOffset стане null. Така нито една заявка не доближава лимита
+//   от 300 сек. на Vercel, независимо колко са абонатите.
+//   Cooldown слотът се резервира САМО при offset=0 (първата порция).
+//
+//
+// ПОПРАВКИ v4 (спрямо v3):
+//   ✅ HTML инжекция: {{name}} (и самото име от формата) се escape-ват —
+//      преди име като <a href=...> влизаше суров HTML в писмото.
+//   ✅ Входът се валидира ПРЕДИ да се резервира cooldown слотът — грешна
+//      заявка (празна тема) вече не блокира 10 минути.
+//   ✅ maxDuration = 300 за Vercel (цикълът праща по 1 писмо последователно).
+//      ⚠️ При >~1500 абонати това пак е тясно — тогава изпращането трябва
+//      да се премести във фонова опашка (cron/automations).
+//   ✅ Грешките към клиента не носят вътрешни съобщения; errors се режат до 20.
 // Изпращането минава през lib/mailer.ts (Amazon SES).
 //
 // ПОПРАВКИ v3 (спрямо v2) — реален bug, намерен при прегледа:
@@ -33,6 +51,12 @@ import { supabaseAdmin } from '@/lib/supabase'
 import { sendEmail } from '@/lib/mailer'
 import { buildUnsubscribeUrl } from '@/lib/unsubscribe-token'
 
+export const maxDuration = 300
+
+const escapeHtml = (s: string) =>
+  s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
+
+const CHUNK = 250 // абоната на заявка (~250 × 0.2 сек ≈ 1 мин)
 const COOLDOWN_MS = 10 * 60 * 1000
 const SETTINGS_KEY = 'last_broadcast_at'
 
@@ -92,7 +116,18 @@ async function claimBroadcastSlot(): Promise<{ ok: true } | { ok: false; resetIn
 }
 
 export async function POST(req: NextRequest) {
-  const claim = await claimBroadcastSlot()
+  let payload: any
+  try { payload = await req.json() } catch { payload = null }
+  const { subject, body, tags, onlySubscribed = true } = payload || {}
+  const offset = Number.isInteger(payload?.offset) && payload.offset > 0 ? payload.offset : 0
+  if (typeof subject !== 'string' || typeof body !== 'string' || !subject.trim() || !body.trim()) {
+    return NextResponse.json({ error: 'Темата и съдържанието са задължителни' }, { status: 400 })
+  }
+  if (subject.length > 200 || body.length > 50000) {
+    return NextResponse.json({ error: 'Темата или съдържанието са твърде дълги' }, { status: 400 })
+  }
+
+  const claim = offset === 0 ? await claimBroadcastSlot() : ({ ok: true } as const)
   if (!claim.ok) {
     return NextResponse.json(
       { error: `Изчакай още ${claim.resetIn} секунди преди следващото изпращане` },
@@ -101,18 +136,14 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const { subject, body, tags, onlySubscribed = true } = await req.json()
-    if (!subject?.trim() || !body?.trim()) {
-      return NextResponse.json({ error: 'Темата и съдържанието са задължителни' }, { status: 400 })
-    }
-
-    let query = supabaseAdmin.from('leads').select('email, name')
+    let query = supabaseAdmin.from('leads').select('email, name', { count: 'exact' })
     if (onlySubscribed) query = query.eq('subscribed', true)
-    if (tags && tags.length > 0) query = query.overlaps('tags', tags)
+    if (Array.isArray(tags) && tags.length > 0) query = query.overlaps('tags', tags)
 
-    const { data: leads, error } = await query
+    const { data: leads, count, error } = await query.order('email', { ascending: true }).range(offset, offset + CHUNK - 1)
     if (error) throw error
-    if (!leads || leads.length === 0) {
+    const total = count ?? offset + (leads?.length ?? 0)
+    if (offset === 0 && (!leads || leads.length === 0)) {
       return NextResponse.json({ error: 'Няма подходящи абонати' }, { status: 400 })
     }
 
@@ -123,11 +154,13 @@ export async function POST(req: NextRequest) {
     // По-малки батчове и по-дълга пауза заради SES rate limit (1/сек в sandbox,
     // по-висок след production access, но пак остава смислено да не бием на месо)
     const BATCH = 5
-    for (let i = 0; i < leads.length; i += BATCH) {
-      const batch = leads.slice(i, i + BATCH)
+    const list = leads || []
+    for (let i = 0; i < list.length; i += BATCH) {
+      const batch = list.slice(i, i + BATCH)
       for (const lead of batch) {
         try {
-          const personalBody = body.replace(/\{\{name\}\}/g, lead.name || 'приятелю')
+          const safeName = escapeHtml(String(lead.name || 'приятелю'))
+          const personalBody = body.replace(/\{\{name\}\}/g, () => safeName)
           const unsubUrl = await buildUnsubscribeUrl(siteUrl, lead.email)
           await sendEmail({
             to:      lead.email,
@@ -151,14 +184,16 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    const nextOffset = offset + (leads?.length ?? 0) < total && (leads?.length ?? 0) > 0 ? offset + leads!.length : null
     return NextResponse.json({
       success: true,
       sent,
-      total: leads.length,
-      errors: errors.length > 0 ? errors : undefined,
+      total,
+      nextOffset,
+      errors: errors.length > 0 ? errors.slice(0, 20) : undefined,
     })
   } catch (err: any) {
     console.error('Broadcast error:', err)
-    return NextResponse.json({ error: err.message }, { status: 500 })
+    return NextResponse.json({ error: 'Грешка при изпращането' }, { status: 500 })
   }
 }

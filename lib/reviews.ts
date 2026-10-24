@@ -1,4 +1,7 @@
-// lib/reviews.ts — v1
+// lib/reviews.ts — v2
+// ✅ v2: САМО ДОБАВКА — getReviewsWithAggregate(): отзивите И агрегатният рейтинг от ЕДНА заявка
+//    (страниците на продуктите викаха getReviews + getAggregateRating = 2 заявки към една и съща
+//    таблица). Всички съществуващи exports са непроменени.
 // Единен слой за отзиви/тестимониали — заменя products.testimonial (единичен),
 // affiliate_products.reviews[], naruchnici.testimonials[] и отделната
 // testimonials таблица (началната страница). Всички четат/пишат оттук.
@@ -51,6 +54,17 @@ export async function getReviews(
 
   if (error) { console.error('[reviews] getReviews error:', error); return [] }
   return (data as Review[]) || []
+}
+
+// ── v2: отзиви + агрегат наведнъж (една заявка) ───────────────────────────
+export async function getReviewsWithAggregate(
+  entityType: EntityType,
+  entityId:   string,
+): Promise<{ reviews: Review[]; aggregate: AggregateRating }> {
+  const reviews = await getReviews(entityType, entityId)
+  if (reviews.length === 0) return { reviews, aggregate: { avg: 0, count: 0 } }
+  const sum = reviews.reduce((s, r) => s + r.rating, 0)
+  return { reviews, aggregate: { avg: Math.round((sum / reviews.length) * 10) / 10, count: reviews.length } }
 }
 
 // ── Взима избраните за началната страница отзиви (през всички типове) ──────

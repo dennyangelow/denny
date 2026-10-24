@@ -1,5 +1,7 @@
 'use client'
-// components/blog/AffiliateTrackedLink.tsx — v3
+// components/blog/AffiliateTrackedLink.tsx — v4
+// ✅ v4: next/link (клиентска навигация) вместо <a>; prefetch=false — статията може да има много
+//    продуктови карти и не искаме да се дърпат всичките при зареждане. Tracking-ът е непроменен.
 // ✅ v3: `source` вече има стойност по подразбиране 'blog'. Този компонент живее в components/blog и се
 //    ползва САМО от статиите, а никой от извикващите не подаваше source → в базата 8 794 от 8 795 клика
 //    бяха без източник. Така статистиката по канал (bySource) най-накрая показва откъде идват кликовете.
@@ -19,6 +21,7 @@
 //    обикновен вътрешен линк (follow, в същия таб) — точно като всеки
 //    друг линк в статията. Click tracking-ът за affiliate product embed-и
 //    е запазен, само вече е чисто за аналитика, не влияе на rel/target.
+import Link from 'next/link'
 import { trackAffiliateClick } from '@/lib/trackAffiliateClick'
 
 interface Props {
@@ -46,12 +49,13 @@ interface Props {
 
 export function AffiliateTrackedLink({ href, slug, partner, source = 'blog', sponsored, children, className }: Props) {
   return (
-    <a
+    <Link
       href={href}
+      prefetch={false}
       className={className}
       onClick={() => sponsored && trackAffiliateClick(partner || 'unknown', slug, source)}
     >
       {children}
-    </a>
+    </Link>
   )
 }

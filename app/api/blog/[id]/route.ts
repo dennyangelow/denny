@@ -1,4 +1,5 @@
-// app/api/blog/[id]/route.ts — v2
+// app/api/blog/[id]/route.ts — v3
+// ✅ v3: PATCH / DELETE / GET изискват админ и тук (defense-in-depth, освен middleware).
 // ✅ PATCH  — обновява конкретен пост (admin only)
 // ✅ DELETE — архивира конкретен пост (soft delete, admin only)
 // ✅ GET по ID — admin only (всичко под /api освен публичните изключения
@@ -26,11 +27,15 @@ import { NextRequest, NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabase'
 import { revalidatePath } from 'next/cache'
 import { estimateReadingTime, hasAffiliateEmbeds, isValidSlug } from '@/lib/blog'
+import { isAdminRequest } from '@/lib/admin-guard'
+
+const unauthorized = () => NextResponse.json({ error: 'Неоторизиран достъп' }, { status: 401 })
 
 export async function PATCH(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  if (!(await isAdminRequest(req))) return unauthorized()
   try {
     const { id } = await params
     if (!id) return NextResponse.json({ error: 'ID е задължителен' }, { status: 400 })
@@ -127,6 +132,7 @@ export async function DELETE(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  if (!(await isAdminRequest(req))) return unauthorized()
   try {
     const { id } = await params
     if (!id) return NextResponse.json({ error: 'ID е задължителен' }, { status: 400 })
@@ -171,6 +177,7 @@ export async function GET(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  if (!(await isAdminRequest(req))) return unauthorized()
   try {
     const { id } = await params
     const { data, error } = await supabaseAdmin

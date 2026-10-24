@@ -1,13 +1,15 @@
-// app/blog/[slug]/BlogCategoryHub.tsx — v1
+// app/blog/[slug]/BlogCategoryHub.tsx — v2
+// ✅ v2: next/link (prefetch=false), дата през formatBlogDate (Europe/Sofia, без hydration mismatch).
 // ✅ НОВ файл. Pillar/hub страница за категория (/blog/domati,
 //    /blog/krastavici и т.н.) — рендва се от app/blog/[slug]/page.tsx
 //    когато slug-ът съвпада с категориен slug, вместо с post slug.
 //    Reuse-ва .blog-card/.blog-grid стиловете от blog.css (същите като
 //    BlogListClient.tsx), за да изглежда визуално еднакво с /blog листата.
 
+import Link from 'next/link'
 import { SafeImg } from '@/components/client/SafeImg'
 import type { BlogListPost, BlogCategory } from '@/lib/blog'
-import { deriveExcerpt } from '@/lib/blog'
+import { deriveExcerpt, formatBlogDate } from '@/lib/blog'
 
 interface Props {
   category: BlogCategory
@@ -20,7 +22,7 @@ export default function BlogCategoryHub({ category, posts }: Props) {
       <div className="blog-hero">
         <div className="blog-hero-inner">
           <nav className="blog-breadcrumb" aria-label="Breadcrumb">
-            <a href="/">Начало</a><span>/</span><a href="/blog">Блог</a><span>/</span><span>{category.label}</span>
+            <Link href="/" prefetch={false}>Начало</Link><span>/</span><Link href="/blog" prefetch={false}>Блог</Link><span>/</span><span>{category.label}</span>
           </nav>
           <h1 className="blog-hero-title">{category.emoji} {category.label}</h1>
           {category.intro_text && (
@@ -38,7 +40,7 @@ export default function BlogCategoryHub({ category, posts }: Props) {
         ) : (
           <div className="blog-grid">
             {posts.map((post, i) => (
-              <a key={post.id} href={`/blog/${post.slug}`} className="blog-card">
+              <Link key={post.id} href={`/blog/${post.slug}`} prefetch={false} className="blog-card">
                 <div className="blog-card-img-wrap">
                   {post.cover_image_url && (
                     <SafeImg
@@ -58,18 +60,18 @@ export default function BlogCategoryHub({ category, posts }: Props) {
                   <p className="blog-card-excerpt">{deriveExcerpt(post)}</p>
                   <div className="blog-card-meta">
                     {post.published_at && (
-                      <span>{new Date(post.published_at).toLocaleDateString('bg-BG', { day: 'numeric', month: 'long', year: 'numeric' })}</span>
+                      <span>{formatBlogDate(post.published_at)}</span>
                     )}
                     {post.reading_time_minutes && <span>· {post.reading_time_minutes} мин четене</span>}
                   </div>
                 </div>
-              </a>
+              </Link>
             ))}
           </div>
         )}
 
         <p style={{ marginTop: 32, textAlign: 'center' }}>
-          <a href="/blog">← Всички статии в блога</a>
+          <Link href="/blog" prefetch={false}>← Всички статии в блога</Link>
         </p>
       </div>
     </>

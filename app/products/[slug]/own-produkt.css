@@ -41,7 +41,9 @@
   background: var(--bg);
   min-height: 100vh;
   color: var(--text-dark);
-  overflow-x: hidden;
+  /* clip вместо hidden: hidden прави контейнера scroll-container и чупи position:sticky
+     (напр. залепената снимка/кутия за покупка). clip реже преливането без този ефект. */
+  overflow-x: clip;
 }
 
 /* ══ ANIMATIONS ═════════════════════════════════════════════════════ */

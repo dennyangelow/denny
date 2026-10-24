@@ -1,9 +1,14 @@
 'use client'
-// app/admin/components/MarketingTab.tsx — v4 redesign
+// app/admin/components/MarketingTab.tsx — v4 redesign + v5 защита
+// ✅ v6: общият components/ui/ImageUpload (компресия до WebP, SEO имена, drag&drop) вместо
+//    собствения дубликат; махнат втори <ToastContainer /> (вече е в admin/page.tsx → двойни съобщения).
+// ✅ v5: ако настройките не са се заредили (грешка от /api/marketing), запазването е
+//    блокирано — иначе празните "defaults" презаписваха всичките ти оферти.
 
 import React, { useState, useEffect, useCallback, useRef, type ReactNode, type CSSProperties } from 'react'
 import { useCurrency } from './CurrencyContext'
-import { toast, ToastContainer } from '@/components/ui/Toast'
+import { toast } from '@/components/ui/Toast'
+import { ImageUpload } from '@/components/ui/ImageUpload'
 
 // ─── Типове ───────────────────────────────────────────────────────────────────
 
@@ -256,62 +261,6 @@ function ProgressPreview({ goal, current, label, currencySymbol = '€' }: { goa
   )
 }
 
-
-// ─── Image Upload ─────────────────────────────────────────────────────────────
-
-function ImageUpload({ value, onChange }: { value: string; onChange: (url: string) => void }) {
-  const [uploading, setUploading] = useState(false)
-  const handleFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    if (!file) return
-    if (file.size > 5 * 1024 * 1024) { toast.error('Файлът е твърде голям (макс 5MB)'); return }
-    setUploading(true)
-    try {
-      const fd = new FormData()
-      fd.append('file', file)
-      fd.append('folder', 'marketing')   // ← папка в Supabase Storage
-      const res = await fetch('/api/uploads', { method: 'POST', body: fd })
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`)
-      onChange(data.url)
-      toast.success('✅ Снимката е качена!')
-    } catch (err: any) {
-      toast.error(`❌ Грешка: ${err.message}`)
-    } finally {
-      setUploading(false)
-      // Reset input за да може да се качи същия файл пак
-      e.target.value = ''
-    }
-  }
-  return (
-    <div>
-      <Label hint="JPG, PNG, WebP — макс. 5MB">Снимка на офертата</Label>
-      <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
-        <div style={{ width: 68, height: 68, borderRadius: 12, border: '1.5px dashed #e2e8f0', background: '#f8fafc', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', flexShrink: 0 }}>
-          {value ? <img src={value} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : <span style={{ fontSize: 22, opacity: 0.35 }}>🖼️</span>}
-        </div>
-        <div style={{ flex: 1 }}>
-          <label style={{ display: 'block', padding: '9px 14px', border: `1.5px dashed ${uploading ? '#16a34a' : '#e2e8f0'}`, borderRadius: 12, cursor: uploading ? 'not-allowed' : 'pointer', textAlign: 'center' as const, background: uploading ? '#f0fdf4' : '#f8fafc', transition: 'all .15s' }}
-            onMouseEnter={e => { if (!uploading) { (e.currentTarget as HTMLElement).style.borderColor = '#16a34a'; (e.currentTarget as HTMLElement).style.background = '#f0fdf4' } }}
-            onMouseLeave={e => { if (!uploading) { (e.currentTarget as HTMLElement).style.borderColor = '#e2e8f0'; (e.currentTarget as HTMLElement).style.background = '#f8fafc' } }}>
-            <input type="file" accept="image/jpeg,image/jpg,image/png,image/webp" onChange={handleFile} disabled={uploading} style={{ display: 'none' }} />
-            <div style={{ fontSize: 13, fontWeight: 600, color: uploading ? '#16a34a' : '#64748b' }}>
-              {uploading ? '⏳ Качване...' : '📷 Качи от устройство'}
-            </div>
-            <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 2 }}>или постни URL по-долу</div>
-          </label>
-          <Field value={value} onChange={onChange} placeholder="https://..." style={{ marginTop: 8, fontSize: 12 }} />
-          {value && (
-            <button onClick={() => onChange('')}
-              style={{ marginTop: 5, fontSize: 11, color: '#dc2626', background: 'none', border: 'none', cursor: 'pointer', fontFamily: 'inherit', padding: 0, display: 'flex', alignItems: 'center', gap: 4 }}>
-              🗑 Премахни снимката
-            </button>
-          )}
-        </div>
-      </div>
-    </div>
-  )
-}
 
 // ─── Product Picker ───────────────────────────────────────────────────────────
 
@@ -655,7 +604,7 @@ function ShowcaseCardsEditor({ cards, onChange, products }: {
                 🔥 Най-търсен (бадж върху снимката)
               </label>
             </div>
-            <ImageUpload value={card.image_url} onChange={v => update(idx, { image_url: v })} />
+            <ImageUpload value={card.image_url} onChange={v => update(idx, { image_url: v })} folder="marketing" label="Снимка на картата" height={120} nameHint={card.label || 'bundle-card'} />
             <div style={{ marginTop: 10 }}>
               <Label hint="Точно тези продукти + бройки се добавят в количката с 1 клик върху бутона на картата">
                 Съдържание на комбинацията
@@ -1020,7 +969,7 @@ function OfferCard({ offer, index, total, onUpdate, onDelete, onMove, products, 
                 </span>
               )}
             </div>
-            <ImageUpload value={offer.image_url || ''} onChange={v => onUpdate({ image_url: v })} />
+            <ImageUpload value={offer.image_url || ''} onChange={v => onUpdate({ image_url: v })} folder="marketing" label="Качи или смени снимка" height={120} nameHint={offer.title || 'offer'} />
           </div>
           <div style={{ marginTop: 16, display: 'flex', justifyContent: 'flex-end' }}>
             <button onClick={onDelete}
@@ -1107,6 +1056,7 @@ export function MarketingTab() {
   useEffect(() => { setHasChanges(JSON.stringify(settings) !== savedSnapshot) }, [settings, savedSnapshot])
 
   const handleSave = async () => {
+    if (error) { toast.error('Настройките не са заредени — запазването е блокирано, за да не се изтрият офертите. Натисни „Опитай отново“.'); return }
     setSaving(true)
     try {
       const res = await fetch('/api/marketing', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(settings) })
@@ -1140,7 +1090,6 @@ export function MarketingTab() {
 
   return (
     <>
-      <ToastContainer />
       <style>{`
         .mkt { font-family: var(--font-dm-sans),sans-serif; padding: 32px 36px; max-width: 960px; }
         @media(max-width:768px) { .mkt { padding: 20px 16px; } }
@@ -1444,7 +1393,7 @@ export function MarketingTab() {
                 <div style={{ width: 8, height: 8, borderRadius: '50%', background: hasChanges ? '#f59e0b' : '#94a3b8', flexShrink: 0, transition: 'background .3s' }} />
                 {hasChanges ? 'Има незапазени промени' : 'Всичко е запазено'}
               </div>
-              <button onClick={handleSave} disabled={saving || !hasChanges} className="save-btn"
+              <button onClick={handleSave} disabled={saving || !hasChanges || !!error} className="save-btn"
                 style={{
                   background: saving ? '#94a3b8' : hasChanges ? 'linear-gradient(135deg,#16a34a,#15803d)' : '#f1f5f9',
                   color: hasChanges && !saving ? '#fff' : '#94a3b8',

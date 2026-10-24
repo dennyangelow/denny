@@ -1671,6 +1671,7 @@ function CartDrawer({
           : baseName
         return {
           product_name: productName,
+          variant_id: i.variantId || undefined,
           quantity: i.qty, unit_price: i.price, total_price: +(i.price * i.qty).toFixed(2),
           from_offer: i.fromOffer || false,
           offer_type: i.offerType || undefined,

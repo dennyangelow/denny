@@ -11,7 +11,7 @@
 //   - Цена ако е налична
 //   - Fallback: ако top6 е празен → показва първите 6 от allProducts
 
-import { trackAffiliateClick } from '@/lib/trackAffiliateClick'
+import { trackAffiliateClick, partnerFromUrl } from '@/lib/trackAffiliateClick'
 import { getRating, hasRealRating } from '@/lib/affiliate'
 import type { AffiliateProduct } from '@/lib/affiliate'
 import { SafeImg } from '@/components/client/SafeImg'
@@ -191,7 +191,7 @@ export function AffiliateSection({ products, allProducts }: Props) {
                   {/* CTA — сочи към продуктовата страница, не директно към affiliate_url */}
                   <a
                     href={pageUrl}
-                    onClick={() => trackAffiliateClick(p.partner, p.slug)}
+                    onClick={() => trackAffiliateClick(p.partner, p.slug, 'home-products')}
                     className="pk-cta-btn"
                     style={{
                       background: `linear-gradient(135deg,${cardColor},${cardColor}dd)`,
@@ -323,7 +323,7 @@ export function CategoryLinksSection({ links }: CatProps) {
               rel="noopener noreferrer nofollow"
               className="cat-card cat-card--hover"
               style={{ '--cat-color': color } as React.CSSProperties}
-              onClick={() => trackAffiliateClick(c.partner || 'category', trackSlug)}
+              onClick={() => trackAffiliateClick(c.partner || partnerFromUrl(c.href) || 'category', trackSlug, 'home-categories')}
             >
               <span style={{ fontSize: 20, background: color + '18', width: 44, height: 44, borderRadius: 12, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                 {c.emoji}

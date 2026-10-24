@@ -1,4 +1,7 @@
-// app/naruchnik/[slug]/loading.tsx — v1
+// app/naruchnik/[slug]/loading.tsx — v2
+// ✅ v2: двуколонният блок вече е responsive като реалния .n-page (1 колона ≤820px, колона 380px
+//    вместо 360px, без sidebar на мобилно) — преди на телефон се показваше десктоп скелетът и
+//    страницата "скачаше" при зареждане. Skeleton-ът не е <main> (реалната страница има свой).
 // ✅ НОВ файл. Преди нямаше собствен loading.tsx в тази route папка —
 //    Next.js App Router пада нагоре до най-близкия родителски loading.tsx,
 //    в случая app/loading.tsx (skeleton на НАЧАЛНАТА страница) — грешен
@@ -21,7 +24,14 @@ const pulse: React.CSSProperties = {
 export default function NaruchnikLoading() {
   return (
     <div style={{ minHeight: '100vh', background: '#fff' }}>
-      <style>{`@keyframes nh-skel-pulse { 0% { background-position: 100% 50% } 100% { background-position: 0 50% } }`}</style>
+      <style>{`
+        @keyframes nh-skel-pulse { 0% { background-position: 100% 50% } 100% { background-position: 0 50% } }
+        .nl-grid { max-width: 1060px; margin: 0 auto; padding: 28px 24px 80px; display: grid; grid-template-columns: 1fr 380px; gap: 24px; }
+        @media (max-width: 820px) {
+          .nl-grid { grid-template-columns: 1fr; padding: 16px 14px 120px; }
+          .nl-side { display: none; }
+        }
+      `}</style>
 
       {/* Breadcrumb ивица */}
       <div style={{ background: '#fff', borderBottom: '1px solid #f1f5f9', padding: '14px 24px' }}>
@@ -50,7 +60,7 @@ export default function NaruchnikLoading() {
       </div>
 
       {/* Main двуколонен блок — огледава .n-page/.n-left/.n-right */}
-      <main style={{ maxWidth: 1060, margin: '0 auto', padding: '28px 24px 80px', display: 'grid', gridTemplateColumns: '1fr 360px', gap: 28 }}>
+      <div className="nl-grid">
         <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
           <div style={{ ...pulse, width: '40%', height: 22 }} />
           <div style={{ ...pulse, width: '100%', height: 16 }} />
@@ -62,7 +72,7 @@ export default function NaruchnikLoading() {
         </div>
 
         {/* Sidebar форма — огледава .n-right карта */}
-        <aside>
+        <aside className="nl-side">
           <div style={{ border: '1px solid #e5e7eb', borderRadius: 16, padding: 20 }}>
             <div style={{ ...pulse, width: 44, height: 44, borderRadius: 12, margin: '0 auto 14px' }} />
             <div style={{ ...pulse, width: '70%', height: 18, margin: '0 auto 20px' }} />
@@ -72,7 +82,7 @@ export default function NaruchnikLoading() {
             <div style={{ ...pulse, width: '100%', height: 48, borderRadius: 12 }} />
           </div>
         </aside>
-      </main>
+      </div>
     </div>
   )
 }

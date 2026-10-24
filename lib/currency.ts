@@ -21,9 +21,10 @@ export async function getCurrencySymbol(): Promise<string> {
       .eq('key', 'currency_symbol')
       .single()
 
-    _cachedSymbol = data?.value || '€'
+    const symbol: string = data?.value || '€'
+    _cachedSymbol = symbol
     _cacheTime = now
-    return _cachedSymbol
+    return symbol
   } catch {
     return '€'
   }

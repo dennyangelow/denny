@@ -1,5 +1,7 @@
 'use client'
-// app/admin/components/AnalyticsTab.tsx — v20
+// app/admin/components/AnalyticsTab.tsx — v21
+// ✅ v21: оста на приходите ползва символа от настройките (не твърдо '€');
+//    картата "1 год" показва уникалните за 365 дни (last365Unique), не за "всичко".
 // ✅ ПОПРАВКИ v20 (спрямо v19):
 //   1. activePages/activeRefs: добавен case за range===90 (topPages90/topReferrers90)
 //      и range===365 (topPages365/topReferrers365) — преди всички падаха в topPages (all)
@@ -456,7 +458,7 @@ function getAffBar(
 // ─── Главен компонент ─────────────────────────────────────────────────────────
 
 export function AnalyticsTab({ analytics, pageViews, orders }: Props) {
-  const { fmt: formatPrice } = useCurrency()
+  const { fmt: formatPrice, symbol: currencySymbol } = useCurrency()
   const [range, setRange]             = useState<Range>(30)
   const [affDetails, setAffDetails]   = useState<AffiliateDetail | null>(null)
   const [affLoading, setAffLoading]   = useState(true)
@@ -738,7 +740,7 @@ export function AnalyticsTab({ analytics, pageViews, orders }: Props) {
                   </defs>
                   <CartesianGrid strokeDasharray="3 3" stroke="#f3f4f6" />
                   <XAxis dataKey="date" tick={{ fontSize:10, fill:'#94a3b8' }} tickLine={false} axisLine={false} interval={range === 1 ? 1 : getXAxisInterval(range)} />
-                  <YAxis tick={{ fontSize:10, fill:'#94a3b8' }} tickLine={false} axisLine={false} tickFormatter={v => `${v}€`} width={48} domain={[0, revYMax]} />
+                  <YAxis tick={{ fontSize:10, fill:'#94a3b8' }} tickLine={false} axisLine={false} tickFormatter={v => `${v}${currencySymbol}`} width={48} domain={[0, revYMax]} />
                   <Tooltip formatter={(v: number) => [formatPrice(v), 'Приход']} contentStyle={{ border:'1px solid #e5e7eb', borderRadius:8, fontSize:12 }} />
                   <Area type="monotone" dataKey="revenue" stroke="#16a34a" strokeWidth={2.5} fill="url(#rg-an)" />
                 </AreaChart>
@@ -787,7 +789,7 @@ export function AnalyticsTab({ analytics, pageViews, orders }: Props) {
                 { label:'7 дни',  value:pageViews.last7,   unique:pageViews.last7Unique,  color:'#0ea5e9', active:range===7   },
                 { label:'30 дни', value:pageViews.last30,  unique:pageViews.last30Unique, color:'#8b5cf6', active:range===30  },
                 { label:'90 дни', value:pageViews.last90,  unique:pageViews.last90Unique, color:'#f59e0b', active:range===90  },
-                { label:'1 год',  value:pageViews.last365 ?? pageViews.total, unique:pageViews.unique, color:'#ef4444', active:range===365 },
+                { label:'1 год',  value:pageViews.last365 ?? pageViews.total, unique:pageViews.last365Unique ?? pageViews.unique, color:'#ef4444', active:range===365 },
                 { label:'Всичко', value:pageViews.total,   unique:pageViews.unique,       color:'#111',    active:range==='all' },
               ]).map(r => (
                 <div key={r.label} style={{

@@ -1,4 +1,7 @@
-// app/api/orders/route.ts — v11
+// app/api/orders/route.ts — v12
+// ✅ v11 → v12: ако записът на артикулите се провали, поръчката се изтрива
+//    (rollback) и клиентът получава грешка, вместо "успех" за поръчка без
+//    артикули (после нито админът, нито клиентът виждат какво е поръчано).
 // ✅ v10 → v11: audit log за транзакционните писма (потвърждение на
 //    поръчка + известие до админа). Всеки sendEmail() опит (успех ИЛИ
 //    грешка) вече записва ред в `transactional_email_logs` — отделна
@@ -135,6 +138,7 @@ export async function POST(req: NextRequest) {
 
     // ── Артикули: чистене и ограничения ────────────────────────────────────
     const cleanItems: { product_name: string; quantity: number; unit_price: number; total_price: number }[] = []
+    const variantRefs: (string | null)[] = []
     for (const raw of items as any[]) {
       const quantity   = Math.min(100, Math.max(1, parseInt(String(raw?.quantity ?? 1), 10) || 1))
       const unit_price = num(raw?.unit_price ?? raw?.price ?? 0)
@@ -146,6 +150,7 @@ export async function POST(req: NextRequest) {
         ? round2(givenTotal)
         : round2(unit_price * quantity)
 
+      variantRefs.push(typeof raw?.variant_id === 'string' && /^[0-9a-f-]{36}$/i.test(raw.variant_id) ? raw.variant_id : null)
       cleanItems.push({
         product_name: str(raw?.product_name ?? raw?.name, 200) || 'Продукт',
         quantity,
@@ -153,6 +158,31 @@ export async function POST(req: NextRequest) {
         total_price,
       })
     }
+
+    // ── Проверка на цените срещу базата (само маркира — не блокира поръчката) ──
+    // Артикул без оферта трябва да е на цената на варианта; артикул с оферта
+    // (отстъпка/пакет) може да е по-евтин, но никога по-скъп от варианта.
+    let priceFlag = ''
+    try {
+      const ids = Array.from(new Set(variantRefs.filter((v): v is string => !!v)))
+      if (ids.length) {
+        const { data: vars } = await supabaseAdmin.from('product_variants').select('id, price').in('id', ids)
+        const priceById = new Map((vars || []).map((v: any) => [v.id as string, Number(v.price)]))
+        const bad: string[] = []
+        cleanItems.forEach((it, idx) => {
+          const dbp = variantRefs[idx] ? priceById.get(variantRefs[idx] as string) : undefined
+          if (dbp === undefined || !Number.isFinite(dbp)) return
+          const isOffer = /^\[(UPSELL|CROSS)\]/.test(it.product_name)
+          const over  = it.unit_price > dbp + 0.01
+          const under = !isOffer && it.unit_price < dbp - 0.01
+          if (over || under) bad.push(`${it.product_name}: ${it.unit_price} вместо ${dbp}`)
+        })
+        if (bad.length) {
+          priceFlag = '[ЦЕНА? ' + bad.join('; ').slice(0, 300) + ']'
+          console.warn('[orders] Разминаване в цени с базата:', bad.join('; '))
+        }
+      }
+    } catch (e) { console.error('[orders] price check failed:', e) }
 
     const computed = round2(cleanItems.reduce((s, i) => s + i.total_price, 0) + parsedShipping)
     if (Math.abs(computed - parsedTotal) > 0.05) {
@@ -196,7 +226,7 @@ export async function POST(req: NextRequest) {
       customer_email:   customer_email || null,
       customer_address,
       customer_city,
-      customer_notes:   customer_notes || null,
+      customer_notes:   [customer_notes, priceFlag].filter(Boolean).join(' ') || null,
       payment_method,
       courier:          selectedCourier,
       subtotal:         parsedSubtotal,
@@ -228,6 +258,11 @@ export async function POST(req: NextRequest) {
     const { error: itemsError } = await supabaseAdmin.from('order_items').insert(orderItems)
     if (itemsError) {
       console.error('❌ Order items error:', itemsError.message)
+      await supabaseAdmin.from('orders').delete().eq('id', order.id)
+      return NextResponse.json(
+        { error: 'Грешка при запис на артикулите. Моля опитай отново.' },
+        { status: 500 }
+      )
     }
 
     // ── Emails (през Amazon SES, подателят идва от Настройки) ───────────────

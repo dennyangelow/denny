@@ -1,5 +1,9 @@
 'use client'
-// app/produkt/[slug]/AffiliateProduktClient.tsx — v7
+// app/produkt/[slug]/AffiliateProduktClient.tsx — v8
+// ✅ v8: scroll progress през ref+rAF (без re-render на цялата страница), RelatedBlock/ArticlesBlock
+//    изнесени извън компонента (стабилна идентичност), next/link за вътрешните линкове,
+//    overflow-x:clip (не чупи position:sticky), премахнати недоказуеми твърдения
+//    (85K+/800+/Хиляди фермери/"верифицирани"), дата в Europe/Sofia.
 // ✅ ПОДОБРЕНИЯ спрямо v5:
 //   1. Tab badge с брой — "❓ Въпроси (8)" показва колко съдържание има преди клик
 //   2. Цена в мобилния sticky бутон — "49.90 EUR — Виж в AgroApteki"
@@ -11,8 +15,9 @@
 //   8. "👥 847 оценки" по-видимо с икона навсякъде
 //   9. formatBgDate helper за красива дата на български
 
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import Image from 'next/image'
+import Link from 'next/link'
 import type { AffiliateProduct, ProductImage } from '@/lib/affiliate'
 // ✅ ФИКС: getRating премахнат от импорта — вече не се вика тук (avgRating
 // идва изцяло от page.tsx/aggregateRatingData, виж по-рано в reviews проекта)
@@ -206,14 +211,70 @@ function formatBgDate(dateStr?: string): string | null {
   try {
     const d = new Date(dateStr)
     if (isNaN(d.getTime())) return null
-    return d.toLocaleDateString('bg-BG', { year:'numeric', month:'long', day:'numeric' })
+    return d.toLocaleDateString('bg-BG', { year:'numeric', month:'long', day:'numeric', timeZone:'Europe/Sofia' })
   } catch { return null }
+}
+
+// ✅ v8: изнесени извън основния компонент — иначе при всеки render се създава НОВ
+//    тип компонент и React ги демонтира/монтира наново (мига, губи снимките).
+function RelatedBlock({ related, color }: { related: AffiliateProduct[]; color: string }) {
+  return (
+    <div style={{ display:'flex', flexDirection:'column', gap:7 }}>
+      {related.map(rel => (
+        <Link key={rel.id} href={`/produkt/${rel.slug}`} prefetch={false} className="af-rel"
+          style={{'--rc': rel.color || color} as React.CSSProperties}>
+          {rel.image_url
+            ? <Image src={rel.image_url} alt={rel.name}
+                onError={e => { (e.target as HTMLImageElement).style.display = 'none' }}
+                width={40} height={40} sizes="40px"
+                loading="lazy"
+                style={{ width:40, height:40, objectFit:'contain', borderRadius:8, flexShrink:0, mixBlendMode:'multiply' }} />
+            : <div style={{ width:40, height:40, borderRadius:8, background:'#f0fdf4', display:'flex', alignItems:'center', justifyContent:'center', fontSize:18, flexShrink:0 }}>{rel.emoji || '🌿'}</div>
+          }
+          <div style={{ flex:1, minWidth:0 }}>
+            <div style={{ fontSize:12.5, fontWeight:700, color:'#0f172a', overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{rel.name}</div>
+            <div style={{ fontSize:10, color:rel.color||color, fontWeight:700, textTransform:'uppercase', letterSpacing:'.04em', marginTop:1 }}>{rel.category_label || rel.subtitle}</div>
+          </div>
+          <span style={{ color:rel.color||color, fontSize:13, flexShrink:0 }}>→</span>
+        </Link>
+      ))}
+    </div>
+  )
+}
+
+function ArticlesBlock({ articles, color }: { articles: BlogArticleRef[]; color: string }) {
+  return (
+    <div style={{ display:'flex', flexDirection:'column', gap:7 }}>
+      {articles.map(a => (
+        <Link key={a.slug} href={`/blog/${a.slug}`} prefetch={false} className="af-rel"
+          style={{'--rc': color} as React.CSSProperties}>
+          {a.cover_image_url
+            ? <Image src={a.cover_image_url} alt={a.cover_image_alt || a.title}
+                onError={e => { (e.target as HTMLImageElement).style.display = 'none' }}
+                width={40} height={40} sizes="40px"
+                loading="lazy"
+                style={{ width:40, height:40, objectFit:'cover', borderRadius:8, flexShrink:0 }} />
+            : <div style={{ width:40, height:40, borderRadius:8, background:'#f0fdf4', display:'flex', alignItems:'center', justifyContent:'center', fontSize:18, flexShrink:0 }}>📖</div>
+          }
+          <div style={{ flex:1, minWidth:0 }}>
+            <div style={{ fontSize:12.5, fontWeight:700, color:'#0f172a', lineHeight:1.35, display:'-webkit-box', WebkitLineClamp:2, WebkitBoxOrient:'vertical' as const, overflow:'hidden' }}>{a.title}</div>
+            {a.reading_time_minutes && (
+              <div style={{ fontSize:10, color, fontWeight:700, textTransform:'uppercase', letterSpacing:'.04em', marginTop:1 }}>
+                {a.reading_time_minutes} мин четене
+              </div>
+            )}
+          </div>
+          <span style={{ color, fontSize:13, flexShrink:0 }}>→</span>
+        </Link>
+      ))}
+    </div>
+  )
 }
 
 export default function AffiliateProduktClient({ product, related, avgRating, reviewCount, showRating, images, headerCart, settings, relatedArticles = [], reviews }: Props) {
   const [activeTab, setActiveTab] = useState<TabId>('about')
   const [openFaq,   setOpenFaq]   = useState<number | null>(null)
-  const [scrollPct, setScrollPct] = useState(0)
+  const progressRef = useRef<HTMLDivElement>(null)
   const [bought,    setBought]    = useState(false)
   const [pulse,     setPulse]     = useState(false)   // ✅ #3
   const [lightbox,  setLightbox]  = useState(false)   // ✅ #5
@@ -298,13 +359,20 @@ export default function AffiliateProduktClient({ product, related, avgRating, re
     }
   }, [tabs, activeTab])
 
+  // ✅ v8: progress bar се обновява директно през ref + rAF — без setState на всеки scroll
   useEffect(() => {
-    const onScroll = () => {
+    let raf = 0
+    const update = () => {
+      raf = 0
       const el = document.documentElement
-      setScrollPct(Math.min((el.scrollTop / (el.scrollHeight - el.clientHeight)) * 100, 100))
+      const max = el.scrollHeight - el.clientHeight
+      const pct = max > 0 ? Math.min((el.scrollTop / max) * 100, 100) : 0
+      if (progressRef.current) progressRef.current.style.width = `${pct}%`
     }
+    const onScroll = () => { if (!raf) raf = requestAnimationFrame(update) }
     window.addEventListener('scroll', onScroll, { passive: true })
-    return () => window.removeEventListener('scroll', onScroll)
+    update()
+    return () => { window.removeEventListener('scroll', onScroll); if (raf) cancelAnimationFrame(raf) }
   }, [])
 
   // ✅ #3 Pulse след 30 сек
@@ -337,7 +405,7 @@ export default function AffiliateProduktClient({ product, related, avgRating, re
     setBought(true)
     setPulse(false)
     setTimeout(() => setBought(false), 2500)
-    trackAffiliateClick(product.partner, product.slug)
+    trackAffiliateClick(product.partner, product.slug, 'produkt-page')
   }
 
   // ✅ #2 Цена за мобилния бутон
@@ -345,67 +413,13 @@ export default function AffiliateProduktClient({ product, related, avgRating, re
     ? `${Number(product.price).toFixed(2)} ${product.price_currency || 'EUR'} — `
     : ''
 
-  // ✅ #6 Related компонент — използван на 2 места (desktop/mobile)
-  const RelatedBlock = () => (
-    <div style={{ display:'flex', flexDirection:'column', gap:7 }}>
-      {related.map(rel => (
-        <a key={rel.id} href={`/produkt/${rel.slug}`} className="af-rel"
-          style={{'--rc': rel.color || color} as React.CSSProperties}>
-          {rel.image_url
-            ? <Image src={rel.image_url} alt={rel.name}
-                onError={e => { (e.target as HTMLImageElement).style.display = 'none' }}
-                width={40} height={40} sizes="40px"
-                loading="lazy"  // ✅ #7
-                style={{ width:40, height:40, objectFit:'contain', borderRadius:8, flexShrink:0, mixBlendMode:'multiply' }} />
-            : <div style={{ width:40, height:40, borderRadius:8, background:'#f0fdf4', display:'flex', alignItems:'center', justifyContent:'center', fontSize:18, flexShrink:0 }}>{rel.emoji || '🌿'}</div>
-          }
-          <div style={{ flex:1, minWidth:0 }}>
-            <div style={{ fontSize:12.5, fontWeight:700, color:'#0f172a', overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{rel.name}</div>
-            <div style={{ fontSize:10, color:rel.color||color, fontWeight:700, textTransform:'uppercase', letterSpacing:'.04em', marginTop:1 }}>{rel.category_label || rel.subtitle}</div>
-          </div>
-          <span style={{ color:rel.color||color, fontSize:13, flexShrink:0 }}>→</span>
-        </a>
-      ))}
-    </div>
-  )
-
-  // ✅ НОВО — "Прочети повече" компонент, огледален на RelatedBlock визуално
-  // (реизползва .af-rel картата), но сочи към /blog/[slug] и показва
-  // четивно време вместо категория.
-  const ArticlesBlock = () => (
-    <div style={{ display:'flex', flexDirection:'column', gap:7 }}>
-      {(relatedArticles || []).map(a => (
-        <a key={a.slug} href={`/blog/${a.slug}`} className="af-rel"
-          style={{'--rc': color} as React.CSSProperties}>
-          {a.cover_image_url
-            ? <Image src={a.cover_image_url} alt={a.cover_image_alt || a.title}
-                onError={e => { (e.target as HTMLImageElement).style.display = 'none' }}
-                width={40} height={40} sizes="40px"
-                loading="lazy"
-                style={{ width:40, height:40, objectFit:'cover', borderRadius:8, flexShrink:0 }} />
-            : <div style={{ width:40, height:40, borderRadius:8, background:'#f0fdf4', display:'flex', alignItems:'center', justifyContent:'center', fontSize:18, flexShrink:0 }}>📖</div>
-          }
-          <div style={{ flex:1, minWidth:0 }}>
-            <div style={{ fontSize:12.5, fontWeight:700, color:'#0f172a', lineHeight:1.35, display:'-webkit-box', WebkitLineClamp:2, WebkitBoxOrient:'vertical' as const, overflow:'hidden' }}>{a.title}</div>
-            {a.reading_time_minutes && (
-              <div style={{ fontSize:10, color, fontWeight:700, textTransform:'uppercase', letterSpacing:'.04em', marginTop:1 }}>
-                {a.reading_time_minutes} мин четене
-              </div>
-            )}
-          </div>
-          <span style={{ color, fontSize:13, flexShrink:0 }}>→</span>
-        </a>
-      ))}
-    </div>
-  )
-
   return (
     <div className="af-page-root">
       <style suppressHydrationWarning>{`
         *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
-        html{scroll-behavior:smooth;overflow-x:hidden;max-width:100vw}
-        body{font-family:var(--font-dm-sans),-apple-system,sans-serif;-webkit-font-smoothing:antialiased;background:#fafaf8;color:#1a1a1a;overflow-x:hidden;max-width:100vw;width:100%}
-        .af-page-root{width:100%;max-width:100vw;overflow-x:hidden;position:relative}
+        html{scroll-behavior:smooth;overflow-x:clip;max-width:100vw}
+        body{font-family:var(--font-dm-sans),-apple-system,sans-serif;-webkit-font-smoothing:antialiased;background:#fafaf8;color:#1a1a1a;overflow-x:clip;max-width:100vw;width:100%}
+        .af-page-root{width:100%;max-width:100vw;overflow-x:clip;position:relative}
         @keyframes fadeUp{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:translateY(0)}}
         @keyframes tabIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:translateY(0)}}
         @keyframes slideRight{from{opacity:0;transform:translateX(-100%)}to{opacity:1;transform:translateX(0)}}
@@ -514,7 +528,7 @@ export default function AffiliateProduktClient({ product, related, avgRating, re
         .af-articles-desktop{display:block}
         .af-pill-season-full{}
         @media(max-width:820px){
-          .af-page-root{overflow-x:hidden!important;max-width:100vw!important;width:100%!important}
+          .af-page-root{overflow-x:clip!important;max-width:100vw!important;width:100%!important}
           .af-grid{grid-template-columns:minmax(0,1fr)!important;gap:10px!important;padding:10px 12px 100px!important;width:100%!important;max-width:100%!important;box-sizing:border-box!important}
           .af-left{position:static!important;gap:10px;width:100%;min-width:0;box-sizing:border-box}
           .af-right{gap:10px;width:100%;min-width:0;box-sizing:border-box}
@@ -591,7 +605,7 @@ export default function AffiliateProduktClient({ product, related, avgRating, re
       `}</style>
 
       {/* Progress bar */}
-      <div aria-hidden style={{ position:'fixed',top:0,left:0,height:3,zIndex:200,width:`${scrollPct}%`,background:`linear-gradient(90deg,${color},#4ade80)`,transition:'width .1s linear' }} />
+      <div ref={progressRef} aria-hidden style={{ position:'fixed',top:0,left:0,height:3,zIndex:200,width:'0%',background:`linear-gradient(90deg,${color},#4ade80)` }} />
 
       {/* ✅ #5 Lightbox — рендира се само докато lightbox === true */}
       {lightbox && current && (
@@ -653,8 +667,8 @@ export default function AffiliateProduktClient({ product, related, avgRating, re
       <div className="af-hero-band">
         <div className="af-hero-inner">
           <nav className="af-bc" aria-label="Навигация до страницата">
-            <a href="/">Начало</a><span className="af-bc-sep">›</span>
-            <a href="/#produkti">Продукти</a><span className="af-bc-sep">›</span>
+            <Link href="/">Начало</Link><span className="af-bc-sep">›</span>
+            <Link href="/#produkti">Продукти</Link><span className="af-bc-sep">›</span>
             <strong title={product.name}>{product.name}</strong>
           </nav>
           <span className="af-cat-badge"
@@ -847,7 +861,7 @@ export default function AffiliateProduktClient({ product, related, avgRating, re
               )}
             </div>
             <p style={{ fontSize:12,color:'#4b5563',lineHeight:1.6,marginTop:9 }}>
-              Лично проверен — препоръчван на <strong style={{color:'#166534'}}>85K+ последователи</strong> и 800+ стопанства.
+              Лично проверен и препоръчван от Denny Angelow.
             </p>
           </div>
 
@@ -864,14 +878,14 @@ export default function AffiliateProduktClient({ product, related, avgRating, re
               {related.length > 0 && (
                 <>
                   <p className="af-sec">🔗 Комбинирай с</p>
-                  <RelatedBlock />
+                  <RelatedBlock related={related} color={color} />
                 </>
               )}
               {relatedArticles.length > 0 && (
                 <div className="af-articles-desktop">
                   {related.length > 0 && <div className="af-sec-divider" />}
                   <p className="af-sec" style={{ marginTop: related.length > 0 ? 14 : 0 }}>📖 Прочети повече</p>
-                  <ArticlesBlock />
+                  <ArticlesBlock articles={relatedArticles} color={color} />
                 </div>
               )}
             </div>
@@ -896,7 +910,7 @@ export default function AffiliateProduktClient({ product, related, avgRating, re
                   <>
                     <Stars rating={avgRating} size={13} />
                     <span style={{ fontSize:12.5,fontWeight:700,color:'#374151' }}>{avgRating.toFixed(1)}/5</span>
-                    <span style={{ fontSize:12,color:'#94a3b8' }}>👥 {reviewCount.toLocaleString('bg-BG')} верифицирани отзива</span>
+                    <span style={{ fontSize:12,color:'#94a3b8' }}>👥 {reviewCount.toLocaleString('bg-BG')} отзива</span>
                   </>
                 )}
                 {product.social_proof && (
@@ -1292,14 +1306,14 @@ export default function AffiliateProduktClient({ product, related, avgRating, re
                   {relatedArticles.length > 0 && (
                     <>
                       <p className="af-sec">📖 Прочети повече</p>
-                      <ArticlesBlock />
+                      <ArticlesBlock articles={relatedArticles} color={color} />
                     </>
                   )}
                   {related.length > 0 && (
                     <div>
                       {relatedArticles.length > 0 && <div className="af-sec-divider" />}
                       <p className="af-sec" style={{ marginTop: relatedArticles.length > 0 ? 14 : 0 }}>🔗 Комбинирай с</p>
-                      <RelatedBlock />
+                      <RelatedBlock related={related} color={color} />
                     </div>
                   )}
                 </div>
@@ -1330,7 +1344,7 @@ export default function AffiliateProduktClient({ product, related, avgRating, re
               Готов да опиташ {product.name}?
             </h3>
             <p style={{ fontSize:13.5,color:'#64748b',lineHeight:1.65,marginBottom:18,maxWidth:380,margin:'0 auto 18px' }}>
-              {product.social_proof || `Хиляди фермери вече използват ${product.name} с отлични резултати.`}
+              {product.social_proof || `Разгледай ${product.name} и виж дали е подходящ за твоята култура.`}
             </p>
             <button onClick={handleBuy} className="af-btn-buy"
               style={{ background:`linear-gradient(135deg,${color},${color}dd)`, boxShadow:`0 8px 28px ${color}44`, maxWidth:300, margin:'0 auto' }}>

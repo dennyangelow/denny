@@ -1,4 +1,8 @@
-// app/produkti/loading.tsx — v1
+// app/produkti/loading.tsx — v2
+// ✅ v2: скелетът е responsive като реалната страница — 3 колони → 2 (≤960px) → 1 с хоризонтални
+//    карти (≤640px, както .pk-card на мобилно), без десктоп менюто на телефон. Преди винаги
+//    показваше 3 колони и страницата "скачаше" при зареждане. overflowX:clip (не hidden), за да
+//    не чупи sticky хедъра.
 // ✅ НОВО: собствен skeleton за /produkti вместо наследения от app/loading.tsx
 //    (който е копие на HOMEPAGE структурата — червен urgency bar, hero с
 //    HandbooksPanel, Atlas/Ginegar секции — нищо от това не съществува на
@@ -20,11 +24,21 @@ const SHIMMER = `
     animation: shimmer 1.6s ease-in-out infinite;
     border-radius: 6px;
   }
+  .pl-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
+  @media (max-width: 960px) { .pl-grid { grid-template-columns: repeat(2, 1fr); gap: 16px; } }
+  @media (max-width: 640px) {
+    .pl-grid { grid-template-columns: 1fr; gap: 14px; }
+    .pl-card { flex-direction: row !important; border-radius: 14px !important; }
+    .pl-img  { width: 130px; min-width: 130px; min-height: 0 !important; padding: 14px 10px !important; }
+    .pl-nav  { display: none !important; }
+    .pl-hdr  { padding: 0 16px !important; }
+    .pl-content { padding: 20px 14px 60px !important; }
+  }
 `
 
 function SkeletonCard() {
   return (
-    <div style={{
+    <div className="pl-card" style={{
       background: '#fff',
       borderRadius: 18,
       border: '1.5px solid #f0f0f0',
@@ -34,7 +48,7 @@ function SkeletonCard() {
       flexDirection: 'column',
     }}>
       {/* Image area — съответства на .pk-card-img-wrap (min-height:210px) */}
-      <div style={{
+      <div className="pl-img" style={{
         background: '#f8f9fa',
         minHeight: 210,
         display: 'flex',
@@ -63,11 +77,11 @@ function SkeletonCard() {
 
 export default function ProduktiLoading() {
   return (
-    <div style={{ background: '#fafaf8', minHeight: '100vh', overflowX: 'hidden' }}>
+    <div style={{ background: '#fafaf8', minHeight: '100vh', overflowX: 'clip' }}>
       <style>{SHIMMER}</style>
 
       {/* ── HEADER — бял, БЕЗ urgency bar (produkti няма такъв) ── */}
-      <div style={{
+      <div className="pl-hdr" style={{
         height: 66, background: '#fff', borderBottom: '1px solid #e5e7eb',
         display: 'flex', alignItems: 'center', justifyContent: 'space-between',
         padding: '0 28px', position: 'sticky', top: 0, zIndex: 200,
@@ -79,7 +93,7 @@ export default function ProduktiLoading() {
             <div className="pl-sk" style={{ width: 90, height: 10 }} />
           </div>
         </div>
-        <div style={{ display: 'flex', gap: 18, alignItems: 'center' }}>
+        <div className="pl-nav" style={{ display: 'flex', gap: 18, alignItems: 'center' }}>
           {[70, 80, 75, 65, 65, 60].map((w, i) => (
             <div key={i} className="pl-sk" style={{ width: w, height: 13, borderRadius: 4 }} />
           ))}
@@ -115,7 +129,7 @@ export default function ProduktiLoading() {
       </div>
 
       {/* ── СЪДЪРЖАНИЕ — съответства на .pk-content ── */}
-      <div style={{ maxWidth: 1100, margin: '0 auto', padding: '28px 24px 60px' }}>
+      <div className="pl-content" style={{ maxWidth: 1100, margin: '0 auto', padding: '28px 24px 60px' }}>
 
         {/* Search + Sort ред */}
         <div style={{ display: 'flex', gap: 10, marginBottom: 16, flexWrap: 'wrap' }}>
@@ -131,11 +145,7 @@ export default function ProduktiLoading() {
         </div>
 
         {/* Product grid — 3 колони, съответства на .pk-grid */}
-        <div style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(3, 1fr)',
-          gap: 20,
-        }}>
+        <div className="pl-grid">
           {Array.from({ length: 6 }).map((_, i) => (
             <SkeletonCard key={i} />
           ))}

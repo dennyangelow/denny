@@ -1,5 +1,17 @@
 'use client'
-// app/products/[slug]/OwnProduktClient.tsx — v16
+// app/products/[slug]/OwnProduktClient.tsx — v18
+// ✅ v18 (спрямо v17):
+//   - md(): "<" и ">" се escape-ват преди **удебеляване** — urgency_bar_products идва от админ
+//     настройките и отиваше в dangerouslySetInnerHTML суров.
+//   - atlasProducts е в useMemo — преди нов масив на всеки рендер (ред при избор на вариант,
+//     клик "добави"…) → DeferredCartSystem/CartSystem получаваха нови props всеки път.
+//   - "✓ Добавено" таймерът се чисти (ref) — бързи кликове не го нулират по-рано; чисти се и при unmount.
+//   - Изчерпаният вариант е истински disabled (достъпен за клавиатура/екранен четец).
+//   - Lightbox: фокусът отива на бутона "Затвори" при отваряне и се връща към снимката при затваряне.
+//   - "1 отзив" в ед. число; вярна българска кавичка „…“ при отзивите.
+// ✅ v17: CartSystem (2800 реда) вече се зарежда през DeferredCartSystem — отложено до idle/първо
+//    кликване, с буфериране на cart:add/open/sync. Преди се теглеше и монтираше веднага след
+//    hydration, в същия критичен прозорец като LCP снимката.
 // ✅ ПОПРАВКИ спрямо v15:
 //   - ГЛАВНА ПОПРАВКА: atlasProducts вече получава реални продукти (product + related)
 //     нормализирани от OwnProduct → AtlasProduct формата на CartSystem.
@@ -12,12 +24,12 @@
 //     продуктите само за нуждите на drawer-а (ъпсели, cross-sell, post-purchase).
 //   - Всички v15 подобрения запазени.
 
-import { useState, useCallback, useEffect } from 'react'
+import { useState, useCallback, useEffect, useMemo, useRef } from 'react'
 import Link from 'next/link'
 import Image from 'next/image'
 import { trackProductEvent } from '@/lib/trackProductEvent'
 import { HeaderClient } from '@/components/client/HeaderClient'
-import { CartSystem }   from '@/components/client/CartSystem'
+import { DeferredCartSystem } from '@/components/client/DeferredCartSystem'
 import SiteFooter       from '@/components/layout/SiteFooter'
 import OffersShowcase   from '@/components/marketing/OffersShowcase'
 import type { MarketingSettings } from '@/lib/offers'
@@ -136,7 +148,8 @@ function dispatchAddToCart(payload: CartItemPayload) {
 }
 
 const fmt = (n: number, sym = '€') => `${Number(n).toFixed(2)} ${sym}`
-const md  = (t: string) => t.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+const md  = (t: string) => t.replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+const reviewsWord = (n: number) => (n === 1 ? 'отзив' : 'отзива')
 const pct = (p: number, c: number) => !c || c <= p ? 0 : Math.round((1 - p / c) * 100)
 
 // ─── AtlasProduct (формат на CartSystem) ─────────────────────────────────────
@@ -271,6 +284,10 @@ export default function OwnProduktClient({
     activeVariants.find(v => v.stock > 0) || activeVariants[0] || null
   )
   const [added,     setAdded]     = useState(false)
+  const addedTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(() => () => { if (addedTimer.current) clearTimeout(addedTimer.current) }, [])
+  const lightboxCloseRef = useRef<HTMLButtonElement>(null)
+  const lightboxOpener   = useRef<HTMLButtonElement>(null)
 
   // ── Галерия ────────────────────────────────────────────────────────────
   const allImages = buildImageList(product.image_url, product.image_alt, product.gallery_urls, product.name)
@@ -327,10 +344,14 @@ export default function OwnProduktClient({
     dispatchAddToCart(payload)
     trackProductEvent('add_to_cart', product.slug)
     setAdded(true)
-    setTimeout(() => setAdded(false), 2500)
+    if (addedTimer.current) clearTimeout(addedTimer.current)
+    addedTimer.current = setTimeout(() => setAdded(false), 2500)
   }, [variant, isOOS, product])
 
-  const atlasProducts = [normalizeToAtlasProduct(product), ...related.map(normalizeToAtlasProduct)]
+  const atlasProducts = useMemo(
+    () => [normalizeToAtlasProduct(product), ...related.map(normalizeToAtlasProduct)],
+    [product, related],
+  )
 
   const usageLines = (product.usage_notes || '')
     .split(/\.\s*/).map(s => s.replace(/^[^:]+:\s*/, '').trim()).filter(Boolean)
@@ -356,6 +377,8 @@ export default function OwnProduktClient({
   // ✅ Esc затваря lightbox-а; докато е отворен, страницата зад него не се скролва
   useEffect(() => {
     if (!lightboxOpen) return
+    lightboxCloseRef.current?.focus()
+    const opener = lightboxOpener.current
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setLightboxOpen(false)
       if (e.key === 'ArrowRight') setActiveImgIdx(i => (i + 1) % allImages.length)
@@ -364,7 +387,7 @@ export default function OwnProduktClient({
     window.addEventListener('keydown', onKey)
     const prevOverflow = document.body.style.overflow
     document.body.style.overflow = 'hidden'
-    return () => { window.removeEventListener('keydown', onKey); document.body.style.overflow = prevOverflow }
+    return () => { window.removeEventListener('keydown', onKey); document.body.style.overflow = prevOverflow; opener?.focus() }
   }, [lightboxOpen, allImages.length])
 
   const badgeClass: Record<string, string> = {
@@ -388,7 +411,7 @@ export default function OwnProduktClient({
         freeShippingAbove={freeAbove}
       />
 
-      <CartSystem
+      <DeferredCartSystem
         atlasProducts={atlasProducts}
         shippingPrice={shippingMin}
         freeShippingAbove={freeAbove}
@@ -422,6 +445,7 @@ export default function OwnProduktClient({
                 )}
                 {/* ✅ Кликваема — отваря lightbox с преглед на цял екран */}
                 <button
+                  ref={lightboxOpener}
                   type="button"
                   className="op-img-wrap op-img-wrap--loaded op-img-wrap--clickable"
                   onClick={() => currentImg && setLightboxOpen(true)}
@@ -521,7 +545,7 @@ export default function OwnProduktClient({
                         <span className="op-rating-text">
                           {displayAvgRating!.toFixed(1)}
                           {' · '}
-                          {displayReviewCount} отзива
+                          {displayReviewCount} {reviewsWord(displayReviewCount ?? 0)}
                         </span>
                         <span className="op-separator">·</span>
                       </>
@@ -561,6 +585,7 @@ export default function OwnProduktClient({
                               selVariant?.id === v.id ? 'op-variant-btn--selected' : '',
                               v.stock === 0            ? 'op-variant-btn--oos'      : '',
                             ].filter(Boolean).join(' ')}
+                            disabled={v.stock === 0}
                             onClick={() => v.stock > 0 && setSelVariant(v)}
                             aria-pressed={selVariant?.id === v.id}
                             aria-label={`${v.label} — ${fmtFn(v.price)}${v.stock === 0 ? ' (изчерпан)' : ''}`}
@@ -757,7 +782,7 @@ export default function OwnProduktClient({
                 Какво казват клиентите
                 {hasRealRating && (
                   <span style={{ fontWeight: 400, fontSize: 13, color: '#6b7280', marginLeft: 8 }}>
-                    ({displayAvgRating!.toFixed(1)}/5 · {displayReviewCount} отзива)
+                    ({displayAvgRating!.toFixed(1)}/5 · {displayReviewCount} {reviewsWord(displayReviewCount ?? 0)})
                   </span>
                 )}
               </h2>
@@ -776,7 +801,7 @@ export default function OwnProduktClient({
                           <span style={{ fontSize: 11, color: '#16a34a', fontWeight: 700 }}>✓ Потвърден</span>
                         )}
                       </div>
-                      <p style={{ fontSize: 13.5, color: '#4b5563', margin: 0, lineHeight: 1.6 }}>„{r.text}"</p>
+                      <p style={{ fontSize: 13.5, color: '#4b5563', margin: 0, lineHeight: 1.6 }}>„{r.text}“</p>
                     </div>
                   ))}
                 </div>
@@ -917,6 +942,7 @@ export default function OwnProduktClient({
           onClick={() => setLightboxOpen(false)}
         >
           <button
+            ref={lightboxCloseRef}
             type="button"
             className="op-lightbox-close"
             aria-label="Затвори"

@@ -200,11 +200,13 @@ export function OrderModal({ order, onClose, onStatusChange, onPaymentChange, on
     finally { setSavingTracking(false) }
   }
 
+  const esc = (v: unknown) => String(v ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;')
+
   const handlePrint = () => {
     const win = window.open('', '_blank')
     if (!win) return
     win.document.write(`
-      <html><head><title>Поръчка ${order.order_number}</title>
+      <html><head><title>Поръчка ${esc(order.order_number)}</title>
       <style>
         body{font-family:sans-serif;padding:32px;color:#111;max-width:600px;margin:0 auto}
         h1{font-size:20px;margin-bottom:4px}.meta{color:#6b7280;font-size:13px;margin-bottom:24px}
@@ -217,14 +219,14 @@ export function OrderModal({ order, onClose, onStatusChange, onPaymentChange, on
         @media print{button{display:none}}
       </style></head><body>
       <button onclick="window.print()" style="margin-bottom:20px;padding:8px 16px;cursor:pointer">🖨 Принтирай</button>
-      <h1>Поръчка ${order.order_number}</h1>
+      <h1>Поръчка ${esc(order.order_number)}</h1>
       <div class="meta">${new Date(order.created_at).toLocaleString('bg-BG')} · ${STATUS_LABELS[order.status]?.label || order.status}</div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:20px">
-        <div><div class="label">Клиент</div><div class="value">${order.customer_name}</div></div>
-        <div><div class="label">Телефон</div><div class="value">${order.customer_phone}</div></div>
-        <div><div class="label">Адрес</div><div class="value">${order.customer_address}, ${order.customer_city}</div></div>
+        <div><div class="label">Клиент</div><div class="value">${esc(order.customer_name)}</div></div>
+        <div><div class="label">Телефон</div><div class="value">${esc(order.customer_phone)}</div></div>
+        <div><div class="label">Адрес</div><div class="value">${esc(order.customer_address)}, ${esc(order.customer_city)}</div></div>
         <div><div class="label">Плащане</div><div class="value">${PAYMENT_LABELS[order.payment_method] || order.payment_method}</div></div>
-        ${order.tracking_number ? `<div><div class="label">Проследяване</div><div class="value">${order.tracking_number}</div></div>` : ''}
+        ${order.tracking_number ? `<div><div class="label">Проследяване</div><div class="value">${esc(order.tracking_number)}</div></div>` : ''}
       </div>
       <table>
         <thead><tr><th>Продукт</th><th>Бр.</th><th style="text-align:right">Цена</th></tr></thead>
@@ -233,13 +235,13 @@ export function OrderModal({ order, onClose, onStatusChange, onPaymentChange, on
             const t = getOfferItemType(item.product_name)
             const cleanName = item.product_name.replace(/^\[(POST-PURCHASE|UPSELL|CROSS)\]\s*/, '')
             const badge = t ? ` [${t === 'post_purchase' ? '⚡PP' : t === 'cart_upsell' ? '⬆️Upsell' : '🔀Cross'}]` : ''
-            return `<tr><td>${cleanName}${badge}</td><td>${item.quantity}</td><td style="text-align:right">${formatPrice(item.total_price)}</td></tr>`
+            return `<tr><td>${esc(cleanName)}${badge}</td><td>${item.quantity}</td><td style="text-align:right">${formatPrice(item.total_price)}</td></tr>`
           }).join('')}
           <tr><td colspan="2" style="color:#6b7280;font-size:12px">Доставка</td><td style="text-align:right;color:#6b7280">${formatPrice(order.shipping)}</td></tr>
           <tr><td colspan="2" style="font-weight:800;font-size:15px">Общо</td><td style="text-align:right" class="total">${formatPrice(order.total)}</td></tr>
         </tbody>
       </table>
-      ${cleanNotes ? `<div style="margin-top:20px;padding:12px;background:#fffbeb;border-radius:8px"><div class="label">Бележки</div><div>${cleanNotes}</div></div>` : ''}
+      ${cleanNotes ? `<div style="margin-top:20px;padding:12px;background:#fffbeb;border-radius:8px"><div class="label">Бележки</div><div>${esc(cleanNotes)}</div></div>` : ''}
       </body></html>
     `)
     win.document.close()

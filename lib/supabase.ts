@@ -1,4 +1,7 @@
-// lib/supabase.ts — v2
+// lib/supabase.ts — v3
+// ✅ v3: при липсващи env променливи в PRODUCTION се логва ясна грешка (преди клиентът тихо
+//    ползваше 'placeholder' и всяка заявка гърмеше с неясно съобщение). Не хвърля — build-ът
+//    без env (напр. CI) продължава да минава.
 // ✅ Singleton pattern — createClient се извиква ВЕДНЪЖ за целия процес,
 //    не при всяка заявка. Next.js кешира модулите между renders.
 // ✅ Запазени всички интерфейси от v1 без промяна.
@@ -8,6 +11,11 @@ import { createClient, SupabaseClient } from '@supabase/supabase-js'
 const supabaseUrl     = process.env.NEXT_PUBLIC_SUPABASE_URL     || 'https://placeholder.supabase.co'
 const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || 'placeholder'
 const serviceRoleKey  = process.env.SUPABASE_SERVICE_ROLE_KEY     || 'placeholder'
+
+if (process.env.NODE_ENV === 'production' && typeof window === 'undefined') {
+  if (!process.env.NEXT_PUBLIC_SUPABASE_URL)  console.error('[supabase] ЛИПСВА NEXT_PUBLIC_SUPABASE_URL — ползва се placeholder!')
+  if (!process.env.SUPABASE_SERVICE_ROLE_KEY) console.error('[supabase] ЛИПСВА SUPABASE_SERVICE_ROLE_KEY — admin заявките ще се провалят!')
+}
 
 // ── Singleton holders ────────────────────────────────────────────────────────
 // Module-level variables — инициализират се веднъж при първия import.

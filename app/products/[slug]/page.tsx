@@ -1,19 +1,27 @@
-// app/products/[slug]/page.tsx — SERVER COMPONENT v10
+// app/products/[slug]/page.tsx — SERVER COMPONENT v11
+// ✅ v11: (1) getPageData е в React cache() — generateMetadata и страницата споделят ЕДНА серия
+//    от 7 заявки към Supabase (преди се изпълняваха двукратно); (2) title.absolute — root layout
+//    има template '%s | Denny Angelow', а seo_title/fallback-ът вече завършва с него → двойно в
+//    <title>; (3) JSON-LD escape ('<' → \u003c); (4) ключови фиксове запазени от v10.
 // ✅ ПОПРАВКИ спрямо v9:
 //   - <link rel="preload" as="image" fetchPriority="high"> за LCP снимката
 //     → браузърът открива и зарежда снимката още при HTML парсване, без да чака JS
 //   - Всички v9 подобрения запазени
 
+import { cache }         from 'react'
 import { Metadata }      from 'next'
 import { notFound }      from 'next/navigation'
 import { supabaseAdmin } from '@/lib/supabase'
+import { jsonLd } from '@/lib/jsonld'
 // ✅ НОВО — обединената reviews система (заменя product.testimonial единичен
 // цитат + product.review_count/avg_rating като единствен източник)
-import { getReviews, getAggregateRating } from '@/lib/reviews'
+import { getReviewsWithAggregate } from '@/lib/reviews'
+import type { Review, AggregateRating } from '@/lib/reviews'
 import OwnProduktClient  from './OwnProduktClient'
 import type { MarketingSettings } from '@/lib/offers'
 
 export const revalidate = 60
+
 
 const BASE_URL    = 'https://dennyangelow.com'
 const AUTHOR_NAME = 'Denny Angelow'
@@ -170,12 +178,12 @@ const PRODUCT_SELECT = [
 ].join(', ')
 
 // ─── Data fetching ────────────────────────────────────────────────────────────
-async function getPageData(slug: string): Promise<{
+const getPageData = cache(async (slug: string): Promise<{
   product: Product; related: Product[]; outOfStock: boolean; settings: SiteSettings
   marketingSettings: MarketingSettings; relatedArticles: BlogArticleRef[]
-  reviews: Awaited<ReturnType<typeof getReviews>>
-  aggregateRatingData: Awaited<ReturnType<typeof getAggregateRating>>
-} | null> {
+  reviews: Review[]
+  aggregateRatingData: AggregateRating
+} | null> => {
   const [settingsRes, productRes, variantsRes, allProductsRes, marketingRes, blogArticlesRes] = await Promise.allSettled([
     supabaseAdmin.from('settings').select('key, value'),
     supabaseAdmin.from('products').select(PRODUCT_SELECT).eq('slug', slug).eq('active', true).single(),
@@ -252,13 +260,10 @@ async function getPageData(slug: string): Promise<{
   }
 
   // ✅ НОВО — реални отзиви от обединената reviews таблица за ТОЗИ продукт
-  const [reviews, aggregateRatingData] = await Promise.all([
-    getReviews('own_product', product.id),
-    getAggregateRating('own_product', product.id),
-  ])
+  const { reviews, aggregate: aggregateRatingData } = await getReviewsWithAggregate('own_product', product.id)
 
   return { product, related, outOfStock, settings, marketingSettings, relatedArticles, reviews, aggregateRatingData }
-}
+})
 
 // ─── Всички снимки на продукта (главна + галерия) ────────────────────────────
 // ✅ Връща абсолютни URL-и без дубликати, главната първа. Ползва се за
@@ -293,7 +298,7 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
   const ogImage = product.image_url || FALLBACK_OG
 
   return {
-    title,
+    title: { absolute: title },
     description,
     keywords: product.seo_keywords || '',
     alternates: {
@@ -519,20 +524,20 @@ export default async function OwnProduktPage({ params }: { params: Promise<{ slu
 
       {productSchema && (
         <script type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(productSchema) }} />
+          dangerouslySetInnerHTML={{ __html: jsonLd(productSchema) }} />
       )}
       <script type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(articleSchema) }} />
+        dangerouslySetInnerHTML={{ __html: jsonLd(articleSchema) }} />
       {faqSchema && (
         <script type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(faqSchema) }} />
+          dangerouslySetInnerHTML={{ __html: jsonLd(faqSchema) }} />
       )}
       {howToSchema && (
         <script type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(howToSchema) }} />
+          dangerouslySetInnerHTML={{ __html: jsonLd(howToSchema) }} />
       )}
       <script type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbSchema) }} />
+        dangerouslySetInnerHTML={{ __html: jsonLd(breadcrumbSchema) }} />
 
       <OwnProduktClient
         product={product}

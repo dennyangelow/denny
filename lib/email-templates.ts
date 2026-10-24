@@ -1,3 +1,7 @@
+// lib/email-templates.ts — v14
+// ✅ v14: линковете към продуктите сочат към /#atlas (секцията на началната е id="atlas";
+//    преди /#products не съществуваше → линкът само отваряше горния край на страницата).
+//
 // lib/email-templates.ts — v13 (= твоят v11 + малки добавки; нищо от v11/v10/v9 не е махано)
 //
 // ПОПРАВКИ v13 (спрямо v12):
@@ -287,7 +291,7 @@ export async function buildCustomEmail({
     vars.pdf_url  = pdfUrl
     vars.page_url = pageUrl
   }
-  vars.shop_url = `${siteUrl}/#products`
+  vars.shop_url = `${siteUrl}/#atlas`
   if (context?.order_number != null) vars.order_number = String(context.order_number)
   // ✅ v12 — данни за пратката (тригер "Изпратена, но не доставена")
   vars.tracking_number = context?.tracking_number ? String(context.tracking_number) : '—'
@@ -458,7 +462,7 @@ export async function followUp5Email({ email, name, slug = 'super-domati' }: Ema
 // ─── Follow-up Day 10 ───────────────────────────────────────────────
 export async function followUp10Email({ email, name }: EmailParams) {
   const subject = '🍅 Как е реколтата?'
-  const shopUrl = `${siteUrl}/#products`
+  const shopUrl = `${siteUrl}/#atlas`
   const { senderTagline } = await getEmailSettings()
 
   // ✅ ФИКС: преди тук стояха "Органичен фунгицид" / "Течен хумат +
@@ -545,7 +549,7 @@ export async function abandonedCartEmail({ email, name, context }: EmailParams &
       <p style="margin-top:10px;font-weight:800;border-top:1px solid #eee;padding-top:8px">Общо: ${total.toFixed(2)} ${symbol}</p>
     </div>
     <div style="text-align:center;margin:20px 0">
-      <a href="${siteUrl}/#products" style="display:inline-block;background-color:#16a34a;background:linear-gradient(135deg,#16a34a,#15803d);color:#fff;border-radius:12px;padding:14px 28px;text-decoration:none;font-weight:800;font-size:15px">
+      <a href="${siteUrl}/#atlas" style="display:inline-block;background-color:#16a34a;background:linear-gradient(135deg,#16a34a,#15803d);color:#fff;border-radius:12px;padding:14px 28px;text-decoration:none;font-weight:800;font-size:15px">
         Довърши поръчката →
       </a>
     </div>

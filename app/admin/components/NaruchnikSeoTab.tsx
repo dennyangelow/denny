@@ -381,7 +381,7 @@ export function NaruchnikSeoTab() {
                   value={form.meta_description || ''}
                   onChange={e => update('meta_description', e.target.value)}
                   onFocus={onFocus} onBlur={onBlur}
-                  placeholder={`Изтегли безплатно "${currentNar.title}" — практично ръководство за по-здрави растения и рекордна реколта. Над 6 000 фермери вече го изтеглиха.`}
+                  placeholder={`Изтегли безплатно "${currentNar.title}" — практично ръководство за по-здрави растения и рекордна реколта. Изтегли го безплатно.`}
                 />
                 <Hint>⭐ Най-важното поле! Трябва да включва ключовата дума и call-to-action. Оптимален: 140-160 символа.</Hint>
               </FieldGroup>

@@ -1,4 +1,6 @@
-// app/blog/[slug]/BlogPostBody.tsx — v8
+// app/blog/[slug]/BlogPostBody.tsx — v9
+// ✅ v9: next/link (prefetch=false) за вътрешните линкове; датите през formatBlogDate (Europe/Sofia).
+//    Props са непроменени.
 // ✅ v8 (спрямо v7) — props на компонента са съвместими с v7 (related вече
 //    приема и по-лек BlogListPost[] — BlogPost[] също е валиден):
 //   • Disclosure банерът се показва, ако има affiliate флаг ИЛИ affiliate
@@ -24,6 +26,7 @@
 //      показва фиктивна "обновена" дата при обикновен re-save без реална
 //      промяна на съдържанието.
 
+import Link from 'next/link'
 import { SafeImg } from '@/components/client/SafeImg'
 import { FaqAccordion } from '@/components/blog/FaqAccordion'
 import { AffiliateTrackedLink } from '@/components/blog/AffiliateTrackedLink'
@@ -32,7 +35,7 @@ import type { ResolvedHandbook } from '@/components/blog/BlogHandbookEmbed'
 import { ShareBar } from '@/components/blog/ShareBar'
 import { renderRichText } from '@/lib/blogRichText'
 import type { BlogPost, BlogBlock, BlogCategory, BlogListPost } from '@/lib/blog'
-import { categoryLabel, categoryEmoji, slugifyHeading, extractToc, headingIdMap, hasAffiliateEmbeds, hasOwnProductEmbeds } from '@/lib/blog'
+import { categoryLabel, categoryEmoji, slugifyHeading, extractToc, headingIdMap, hasAffiliateEmbeds, hasOwnProductEmbeds, formatBlogDate } from '@/lib/blog'
 import type { ResolvedEmbedProduct } from './page'
 
 interface Props {
@@ -279,17 +282,13 @@ const DAY_MS = 24 * 60 * 60 * 1000
 export default function BlogPostBody({
   post, related, resolvedProducts, resolvedHandbooks, fallbackHandbook, canonicalUrl, categories,
 }: Props) {
-  const publishedDate = post.published_at
-    ? new Date(post.published_at).toLocaleDateString('bg-BG', { day: 'numeric', month: 'long', year: 'numeric' })
-    : null
+  const publishedDate = post.published_at ? formatBlogDate(post.published_at) : null
 
   // ✅ НОВО — само ако реално има значима разлика (>1 ден), за да не
   //    показва "Обновено на [същия ден]" при незначителен re-save.
   const showUpdated = !!(post.updated_at && post.published_at &&
     new Date(post.updated_at).getTime() - new Date(post.published_at).getTime() > DAY_MS)
-  const updatedDate = showUpdated
-    ? new Date(post.updated_at!).toLocaleDateString('bg-BG', { day: 'numeric', month: 'long', year: 'numeric' })
-    : null
+  const updatedDate = showUpdated ? formatBlogDate(post.updated_at) : null
 
   const content  = post.content || []
   const segments = groupContentBlocks(content)
@@ -305,7 +304,7 @@ export default function BlogPostBody({
   return (
     <div className="bp-wrap">
       <nav className="blog-breadcrumb" aria-label="Breadcrumb">
-        <a href="/">Начало</a><span>/</span><a href="/blog">Блог</a><span>/</span><span>{post.title}</span>
+        <Link href="/" prefetch={false}>Начало</Link><span>/</span><Link href="/blog" prefetch={false}>Блог</Link><span>/</span><span>{post.title}</span>
       </nav>
 
       {post.cover_image_url && (
@@ -381,7 +380,7 @@ export default function BlogPostBody({
           <p className="bp-author-role">Агро консултант · 8+ години опит</p>
           <p className="bp-author-text">
             Практични съвети за домати, краставици и торене — изпробвани в реални условия, не преписани от интернет.{' '}
-            <a href="/blog">Още статии в блога →</a>
+            <Link href="/blog" prefetch={false}>Още статии в блога →</Link>
           </p>
         </div>
       </aside>
@@ -393,7 +392,7 @@ export default function BlogPostBody({
           <div className="bp-related-title">Прочети още</div>
           <div className="blog-grid">
             {related.map(p => (
-              <a key={p.id} href={`/blog/${p.slug}`} className="blog-card">
+              <Link key={p.id} href={`/blog/${p.slug}`} prefetch={false} className="blog-card">
                 <div className="blog-card-img-wrap">
                   {p.cover_image_url && (
                     <SafeImg
@@ -410,7 +409,7 @@ export default function BlogPostBody({
                 <div className="blog-card-body">
                   <h3 className="blog-card-title">{p.title}</h3>
                 </div>
-              </a>
+              </Link>
             ))}
           </div>
         </div>

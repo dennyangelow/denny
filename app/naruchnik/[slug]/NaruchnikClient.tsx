@@ -1,5 +1,18 @@
 'use client'
-// app/naruchnik/[slug]/NaruchnikClient.tsx — v18
+// app/naruchnik/[slug]/NaruchnikClient.tsx — v19
+// ✅ v19 (спрямо v18):
+//   - Формата се рендваше ДВА пъти (мобилна + десктоп) и скритата копия оставаше във фокус-реда
+//     (Tab на десктоп минаваше през 3 невидими полета). Сега скритата е visibility:hidden /
+//     display:none и не е достъпна нито с Tab, нито за екранен четец.
+//   - Ctrl+V / Ctrl+A / Ctrl+C в полето за телефон бяха блокирани (onKeyDown хващаше 'v' и 'a').
+//   - "Над  фермери вече го изтеглиха" и празна статистика "изтегляния" при 0 изтегляния — сега
+//     се показват само при реално число. Текстът е "души", не "фермери" (не се проверява).
+//   - Реална <form> (Enter изпраща), aria-label/name/aria-invalid на полетата, autoComplete.
+//   - Без PDF файл → ясна грешка ПРЕДИ да се запише лийд (преди сваляше "#").
+//   - Syne махнат: няма кирилица (заглавията така и така падаха на резервния шрифт), а теглеше
+//     3 файла. Lora вече има кирилица (отзивите са на български) и не се preload-ва.
+//   - <a> → next/link (prefetch=false), hero снимката има width/height (без CLS),
+//     твърдите "85K" и "хиляди фермери" махнати, "1 отзив/1 читател" е вярно в ед. число.
 // ПОДОБРЕНИЯ спрямо v17:
 //   ✅ Fallback съдържание за всяко поле — нищо не изчезва при null от БД
 //   ✅ Mobile форма работи коректно (CSS display fix)
@@ -15,7 +28,8 @@
 //   ✅ suppressHydrationWarning навсякъде
 
 import { useState, useCallback, useRef, useEffect } from 'react'
-import { Syne, Lora } from 'next/font/google'
+import Link from 'next/link'
+import { Lora } from 'next/font/google'
 import { validateName, validateEmail, validatePhone } from '@/lib/validation'
 import type { Naruchnik } from './page'
 import type { ResolvedImage } from '@/lib/images'
@@ -29,25 +43,16 @@ import SiteFooter from '@/components/layout/SiteFooter'
 import { ReviewSubmitForm } from '@/components/client/ReviewSubmitForm'
 import '@/app/homepage.css'
 
-// ✅ ФИКС: тези 2 шрифта се зареждаха през render-blocking @import вътре в
-//    inline <style> по-долу (~1650ms загуба, същия проблем като на produkt
-//    страниците). Регистрирани тук чрез next/font/google — self-hosted,
-//    preload-нати, не блокират рендъра. Само на naruchnik страниците, защото
-//    Syne/Lora не се ползват другаде в сайта (DM Sans вече е глобален от
-//    app/layout.tsx — не се регистрира втори път тук).
-const syne = Syne({
-  subsets:  ['latin'],
-  weight:   ['600', '700', '800'],
-  variable: '--font-syne',
-  display:  'swap',
-})
-
+// ✅ Lora (само курсив) — за цитатите от отзивите. Преди беше със subsets ['latin'], а отзивите са
+//    на български → браузърът ползваше резервен шрифт. preload:false — под fold-а е, не е нужен в
+//    критичния път. Syne е махнат (виж v19 бележката горе). DM Sans е глобален от app/layout.tsx.
 const lora = Lora({
-  subsets:  ['latin'],
+  subsets:  ['latin', 'cyrillic'],
   weight:   ['400', '600'],
   style:    ['italic'],
   variable: '--font-lora',
   display:  'swap',
+  preload:  false,
 })
 
 export interface FaqEntry   { q: string; a: string }
@@ -63,6 +68,8 @@ interface Props {
   headerCart?: HeaderCartConfig
   // ✅ НОВО: подава се на SiteFooter за settings-driven контакти
   settings?:   Record<string, string>
+  // ✅ НОВО: готов от page.tsx (преди клиентът парсваше целия settings.social_proof_items)
+  followersLabel?: string
 }
 
 const CAT_EMOJI: Record<string, string> = {
@@ -70,6 +77,8 @@ const CAT_EMOJI: Record<string, string> = {
   chushki: '🫑', чушки: '🫑', default: '🌿'
 }
 const catEmoji = (cat = '') => CAT_EMOJI[cat?.toLowerCase()] || CAT_EMOJI.default
+const reviewsWord = (n: number) => (n === 1 ? 'отзив' : 'отзива')
+const readersWord = (n: number) => (n === 1 ? 'читател' : 'читатели')
 
 // ✅ ФИКС: премахнат FALLBACK_TESTIMONIALS (трима измислени хора — Георги
 // Петров/Мария Стоянова/Иван Димитров — показвани като реални клиенти за
@@ -116,10 +125,10 @@ function ScrollProgressBar() {
 }
 
 export default function NaruchnikClient({
-  nar, others, faqEntries, testimonials, downloadsCount, avgRating, reviewsCount, images, headerCart, settings,
+  nar, others, faqEntries, testimonials, downloadsCount, avgRating, reviewsCount, images, headerCart, settings, followersLabel = '',
 }: Props) {
   const emoji  = catEmoji(nar.category)
-  const pdfUrl = nar.pdf_url || '#'
+  const pdfUrl = nar.pdf_url || ''
 
   // ── Галерия ────────────────────────────────────────────────────────────
   const gallery = images ?? buildImageList(nar.cover_image_url, nar.image_alt, nar.gallery_urls, `${nar.title} — PDF наръчник`)
@@ -163,13 +172,14 @@ export default function NaruchnikClient({
   const handleSubmit = useCallback(async () => {
     setTouched({ name: true, email: true, phone: true })
     if (!isValid) return
+    if (!pdfUrl) { setSubmitError('PDF файлът временно не е наличен. Опитай по-късно.'); return }
     setLoading(true); setSubmitError('')
     try {
       const res = await fetch('/api/leads', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           email: email.trim().toLowerCase(), name: name.trim(), phone: phone.trim(),
-          source: 'naruchnik_page', naruchnik_slug: nar.slug,
+          source: 'naruchnik_page', naruchnik_slug: nar.slug, consent: true,
         }),
       })
       const data = await res.json()
@@ -190,29 +200,32 @@ export default function NaruchnikClient({
     transition: 'border-color .2s, background .2s',
   })
 
-  // ✅ ФИКС: преди закръгляше НАДОЛУ до хилядата (1336 → "1 000+"), докато
-  //    HandbooksPanel на началната страница показва точното число (1336+)
-  //    за същия наръчник — потребител, който гледа и двете страници, вижда
-  //    две различни цифри за едно и също нещо. Сега и тук е точното число.
+  // Реалното число (1336 → "1336+"), същото като на началната страница. Празно при 0 —
+  // секциите, които го ползват, се показват САМО ако downloadsCount > 0.
   const dlK = downloadsCount > 0 ? `${downloadsCount.toLocaleString('bg-BG')}+` : ''
 
-  // ✅ ФИКС: преди беше твърдо "85K+ последователи" в JSX-а долу, докато
-  //    началната страница чете settings.social_proof_items и там числото
-  //    може да е различно (напр. 100K) — същият тип разминаване като
-  //    downloads_count преди фикса. Сега чете от същото settings поле,
-  //    значи няма как двете страници да покажат различен брой едновременно.
-  const followersLabel = (() => {
-    try {
-      const items = settings?.social_proof_items
-        ? JSON.parse(settings.social_proof_items) as { number: string; label: string }[]
-        : []
-      return items.find(i => i.label === 'последователи')?.number || '85K'
-    } catch { return '85K' }
-  })()
+  // Блок "социално доказателство" (мобилна + десктоп версия) — без твърдения, които не се проверяват
+  const socialRows = (extended: boolean) => (
+    <>
+      {downloadsCount > 0 && (
+        <div className="n-sp-row"><span className="n-sp-icon">👨‍🌾</span><span className="n-sp-text">{dlK} души вече изтеглиха този наръчник</span></div>
+      )}
+      {hasRealRating && (
+        <div className="n-sp-row"><span className="n-sp-icon">⭐</span><span className="n-sp-text">Оценка {avgRating.toFixed(1)}/5 от {reviewsCount.toLocaleString('bg-BG')} {readersWord(reviewsCount)}</span></div>
+      )}
+      {extended && (
+        <>
+          <div className="n-sp-row"><span className="n-sp-icon">🌿</span><span className="n-sp-text">Препоръчан от Denny Angelow</span></div>
+          <div className="n-sp-row"><span className="n-sp-icon">🔒</span><span className="n-sp-text">Сигурно — без спам, без риск</span></div>
+        </>
+      )}
+    </>
+  )
 
   const scrollToForm = () => {
     setMobileFormOpen(true)
-    setTimeout(() => formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80)
+    // изчакваме да се отвори (max-height преход) — след това скролваме към формата
+    window.setTimeout(() => formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80)
   }
 
   // Форматиране на content_body — поддържа списъци с • или -
@@ -242,14 +255,14 @@ export default function NaruchnikClient({
       {done ? (
         <div className="n-success" role="alert">
           <div style={{ fontSize: 56, marginBottom: 12 }}>🎉</div>
-          <h3 className="n-f-title" style={{ color: '#111', marginBottom: 8, fontFamily: "var(--font-syne), sans-serif" }}>Свалянето започна!</h3>
+          <h3 className="n-f-title" style={{ color: '#111', marginBottom: 8, fontFamily: "var(--font-dm-sans), sans-serif" }}>Свалянето започна!</h3>
           <p style={{ fontSize: 14, color: '#6b7280', lineHeight: 1.7, marginBottom: 6 }}>
             Провери папката <strong>Изтегляния</strong> на устройството си.
           </p>
           <p style={{ fontSize: 12.5, color: '#9ca3af', marginBottom: 22 }}>
             📧 Изпратихме копие на <span style={{ color: '#16a34a', fontWeight: 700 }}>{email}</span>
           </p>
-          <a href={pdfUrl} target="_blank" rel="noopener noreferrer" download className="n-dl-btn">📥 Изтегли отново</a>
+          {pdfUrl && <a href={pdfUrl} target="_blank" rel="noopener noreferrer" download className="n-dl-btn">📥 Изтегли отново</a>}
         </div>
       ) : (
         <>
@@ -270,7 +283,7 @@ export default function NaruchnikClient({
                 Просто честна инструкция какво следва. */}
             ⚡ 3 кратки полета — сваляш веднага
           </div>
-          <div className="n-f-body">
+          <form className="n-f-body" noValidate onSubmit={e => { e.preventDefault(); handleSubmit() }}>
             {/* Ime */}
             <div className="n-f-grp">
               <div className="n-f-lbl">
@@ -280,7 +293,8 @@ export default function NaruchnikClient({
               <input type="text" placeholder="Георги Петров" value={name}
                 onChange={e => { setName(e.target.value); touch('name') }}
                 onBlur={() => touch('name')} style={inputStyle(nameErr, touched.name)}
-                aria-required="true" autoComplete="name" />
+                aria-label="Име" aria-required="true" aria-invalid={touched.name && !!nameErr}
+                name="name" autoComplete="name" enterKeyHint="next" />
               {touched.name && nameErr && <div className="n-f-err">⚠ {nameErr}</div>}
             </div>
             {/* Email */}
@@ -294,7 +308,8 @@ export default function NaruchnikClient({
                 onBlur={() => touch('email')}
                 onPaste={e => { e.preventDefault(); handleEmailChange(e.clipboardData.getData('text')) }}
                 style={inputStyle(emailErr, touched.email)} aria-required="true"
-                autoComplete="email" inputMode="email" spellCheck={false}
+                aria-label="Имейл" aria-invalid={touched.email && !!emailErr} name="email"
+                autoComplete="email" inputMode="email" spellCheck={false} enterKeyHint="next"
                 autoCapitalize="none" autoCorrect="off" />
               {touched.email && emailErr && <div className="n-f-err">⚠ {emailErr}</div>}
               <div className="n-f-hint">📧 Ще получиш копие на имейл</div>
@@ -308,21 +323,30 @@ export default function NaruchnikClient({
               <input type="tel" placeholder="0887 123 456" value={phone}
                 onChange={e => handlePhoneChange(e.target.value)}
                 onBlur={() => touch('phone')}
-                onKeyDown={e => { if (e.key.length === 1 && /[^0-9+\-().\ ]/.test(e.key)) e.preventDefault() }}
+                onKeyDown={e => {
+                  // не блокираме Ctrl/Cmd/Alt комбинации (Ctrl+V, Ctrl+A, Ctrl+C...) — преди 'v' и 'a' бяха спирани
+                  if (e.ctrlKey || e.metaKey || e.altKey) return
+                  if (e.key.length === 1 && /[^0-9+\-().\s]/.test(e.key)) e.preventDefault()
+                }}
                 onPaste={e => { e.preventDefault(); handlePhoneChange(e.clipboardData.getData('text')) }}
                 style={inputStyle(phoneErr, touched.phone)} aria-required="true"
-                autoComplete="tel" inputMode="tel" />
+                aria-label="Телефон" aria-invalid={touched.phone && !!phoneErr} name="tel"
+                autoComplete="tel" inputMode="tel" enterKeyHint="done" />
               {touched.phone && phoneErr && <div className="n-f-err">⚠ {phoneErr}</div>}
               <div className="n-f-hint">📞 За лична консултация при нужда</div>
             </div>
             {submitError && <div className="n-f-err-box" role="alert">⚠ {submitError}</div>}
             <button
+              type="submit"
               className={`n-cta ${loading ? 'n-cta-loading' : isValid ? 'n-cta-ready' : 'n-cta-inactive'}`}
-              onClick={handleSubmit} disabled={loading || !isValid}
+              disabled={loading || !isValid}
             >
               {loading ? '⏳ Подготвям...' : isValid ? '📥 Изтегли Сега →' : '📋 Попълни всички полета'}
             </button>
-          </div>
+            <p style={{ fontSize: 12, color: '#6b7280', lineHeight: 1.5, margin: '10px 2px 0', textAlign: 'center' }}>
+              С изтеглянето се съгласяваш да получаваш полезни съвети и предложения по имейл. Можеш да се отпишеш по всяко време. <a href="/poveritelnost" target="_blank" rel="noopener" style={{ color: '#15803d', textDecoration: 'underline' }}>Политика за поверителност</a>
+            </p>
+          </form>
           <div className="n-f-trust">
             <span>🔒 БЕЗ СПАМ</span><span>·</span>
             <span>✅ БЕЗ РЕГИСТРАЦИЯ</span><span>·</span>
@@ -422,7 +446,7 @@ export default function NaruchnikClient({
           letter-spacing: .09em; text-transform: uppercase; margin-bottom: 10px;
         }
         .nh-title {
-          font-family: var(--font-syne), sans-serif; font-size: clamp(20px, 2.8vw, 32px);
+          font-family: var(--font-dm-sans), sans-serif; font-size: clamp(20px, 2.8vw, 32px);
           font-weight: 800; color: #fff; line-height: 1.15; letter-spacing: -.025em; margin-bottom: 10px;
         }
         .nh-desc { font-size: 14px; color: rgba(255,255,255,.65); line-height: 1.7; margin-bottom: 16px; max-width: 520px; }
@@ -587,7 +611,7 @@ export default function NaruchnikClient({
           background: linear-gradient(90deg, transparent, rgba(255,255,255,.04), transparent);
           animation: shine 3s ease-in-out infinite;
         }
-        .n-f-title { font-family: var(--font-syne), sans-serif; font-size: 20px; font-weight: 800; color: #fff; line-height: 1.2; margin-bottom: 5px; position: relative; }
+        .n-f-title { font-family: var(--font-dm-sans), sans-serif; font-size: 20px; font-weight: 800; color: #fff; line-height: 1.2; margin-bottom: 5px; position: relative; }
         .n-f-sub   { font-size: 12px; color: rgba(255,255,255,.55); line-height: 1.65; position: relative; }
         .n-f-sub strong { color: #4ade80; }
         .n-urgency {
@@ -648,16 +672,22 @@ export default function NaruchnikClient({
         /* ── Mobile form wrapper ── */
         /* По подразбиране скрит — показан само на mobile когато е отворен */
         .n-mob-form-wrap {
-          padding: 14px 14px 0;
+          padding: 0 14px;
           overflow: hidden;
-          /* Важно: НЕ display:none тук — контролираме с max-height */
+          /* Анимираме с max-height, но затворената форма е и visibility:hidden — така
+             не е във фокус-реда (Tab) и не се чете от екранен четец (преди беше). */
           max-height: 0;
-          transition: max-height .4s ease, padding .3s;
+          visibility: hidden;
+          transition: max-height .4s ease, padding .3s, visibility 0s linear .4s;
         }
         .n-mob-form-wrap.open {
           max-height: 2000px;
           padding: 14px 14px 10px;
+          visibility: visible;
+          transition: max-height .4s ease, padding .3s, visibility 0s;
         }
+        /* На десктоп мобилната форма не съществува изобщо (формата е в страничната колона) */
+        @media (min-width: 821px) { .n-mob-form-wrap { display: none; } }
 
         /* ── Mobile sticky CTA ── */
         .n-mob-sticky-bar {
@@ -699,7 +729,7 @@ export default function NaruchnikClient({
       `}</style>
 
       {/* Progress bar */}
-      <div className={`${syne.variable} ${lora.variable}`}>
+      <div className={lora.variable}>
         <ScrollProgressBar />
 
       {/* ✅ Количката е изключена по подразбиране тук — управляема от админ
@@ -714,7 +744,7 @@ export default function NaruchnikClient({
       {/* Breadcrumb */}
       <nav className="n-bc" aria-label="Навигация">
         <div className="n-bc-inner">
-          <a href="/">Начало</a><span>›</span>
+          <Link href="/" prefetch={false}>Начало</Link><span>›</span>
           <span className="n-bc-cur">{nar.title}</span>
         </div>
       </nav>
@@ -729,7 +759,10 @@ export default function NaruchnikClient({
                 src={currentImg.url}
                 alt={currentImg.alt}
                 className="nh-img"
+                width={120}
+                height={158}
                 loading="eager"
+                decoding="async"
                 fetchPriority="high"
               />
             ) : (
@@ -766,16 +799,16 @@ export default function NaruchnikClient({
             )}
           </div>
           <div className="nh-meta">
-            {(nar.category || true) && (
-              <div className="nh-cat">{emoji} {nar.category || 'Наръчник'}</div>
-            )}
+            <div className="nh-cat">{emoji} {nar.category || 'Наръчник'}</div>
             <h1 className="nh-title">{nar.title || 'Безплатен PDF Наръчник'}</h1>
             {description && <p className="nh-desc">{description}</p>}
             <div className="nh-stats">
-              <div className="nh-stat">
-                <span className="nh-stat-v">{dlK}</span>
-                <span className="nh-stat-l">изтегляния</span>
-              </div>
+              {downloadsCount > 0 && (
+                <div className="nh-stat">
+                  <span className="nh-stat-v">{dlK}</span>
+                  <span className="nh-stat-l">изтегляния</span>
+                </div>
+              )}
               {hasRealRating && (
                 <div className="nh-stat">
                   <span className="nh-stat-v">{avgRating.toFixed(1)}/5</span>
@@ -797,12 +830,9 @@ export default function NaruchnikClient({
         ref={formRef}
       >
         {formJSX}
-        {!done && (
+        {!done && (downloadsCount > 0 || hasRealRating) && (
           <div className="n-social-proof" style={{ marginBottom: 0 }}>
-            <div className="n-sp-row"><span className="n-sp-icon">👨‍🌾</span><span className="n-sp-text">Над {dlK} фермери вече го изтеглиха</span></div>
-            {hasRealRating && (
-              <div className="n-sp-row"><span className="n-sp-icon">⭐</span><span className="n-sp-text">Оценка {avgRating.toFixed(1)}/5 от {reviewsCount.toLocaleString('bg-BG')} читатели</span></div>
-            )}
+            {socialRows(false)}
           </div>
         )}
       </div>
@@ -820,7 +850,7 @@ export default function NaruchnikClient({
                 </div>
                 <span style={{ fontSize: 13, color: '#374151', fontWeight: 700 }}>{avgRating.toFixed(1)}/5</span>
                 <span style={{ fontSize: 12, color: '#94a3b8', fontWeight: 600 }}>
-                  ({reviewsCount.toLocaleString('bg-BG')} отзива)
+                  ({reviewsCount.toLocaleString('bg-BG')} {reviewsWord(reviewsCount)})
                 </span>
                 {/* ✅ ФИКС: "Верифицирани отзиви" премахнато — тези отзиви не
                     минават през реален verification процес (виж verified
@@ -892,6 +922,7 @@ export default function NaruchnikClient({
                         className={`n-tdot${i === activeT ? ' active' : ''}`}
                         onClick={() => setActiveT(i)}
                         aria-label={`Отзив ${i + 1}`}
+                        aria-current={i === activeT}
                       />
                     ))}
                   </div>
@@ -914,9 +945,9 @@ export default function NaruchnikClient({
             <div className="n-author-av">🌱</div>
             <div>
               <div className="n-author-name">Denny Angelow</div>
-              <div className="n-author-role">Агро Консултант · 8+ год. опит · {followersLabel}+ последователи</div>
+              <div className="n-author-role">Агро Консултант · 8+ год. опит{followersLabel ? ` · ${followersLabel}+ последователи` : ''}</div>
               <p className="n-author-bio">
-                {nar.author_bio || 'Агро консултант с дългогодишен опит в отглеждането на зеленчуци. Помага на хиляди фермери да постигнат рекордна реколта с органични методи и правилна защита на растенията.'}
+                {nar.author_bio || 'Агро консултант с дългогодишен опит в отглеждането на зеленчуци. Споделя практични съвети за торене, напояване и защита на растенията.'}
               </p>
             </div>
           </aside>
@@ -927,11 +958,11 @@ export default function NaruchnikClient({
               <div className="n-sec-lbl">📚 Виж и другите наръчници</div>
               <div className="n-others">
                 {others.map(o => (
-                  <a key={o.slug} href={`/naruchnik/${o.slug}`} className="n-other" title={o.title}>
+                  <Link key={o.slug} href={`/naruchnik/${o.slug}`} prefetch={false} className="n-other" title={o.title}>
                     <span className="n-other-em">{catEmoji(o.category)}</span>
                     <span className="n-other-ttl">{o.title}</span>
                     <span className="n-other-cta">Изтегли →</span>
-                  </a>
+                  </Link>
                 ))}
               </div>
             </nav>
@@ -943,12 +974,7 @@ export default function NaruchnikClient({
           {formJSX}
           {!done && (
             <div className="n-social-proof">
-              <div className="n-sp-row"><span className="n-sp-icon">👨‍🌾</span><span className="n-sp-text">Над {dlK} фермери вече го изтеглиха</span></div>
-              {hasRealRating && (
-                <div className="n-sp-row"><span className="n-sp-icon">⭐</span><span className="n-sp-text">Оценка {avgRating.toFixed(1)}/5 от {reviewsCount.toLocaleString('bg-BG')} читатели</span></div>
-              )}
-              <div className="n-sp-row"><span className="n-sp-icon">🌿</span><span className="n-sp-text">Препоръчан от Denny Angelow</span></div>
-              <div className="n-sp-row"><span className="n-sp-icon">🔒</span><span className="n-sp-text">Сигурно — без спам, без риск</span></div>
+              {socialRows(true)}
             </div>
           )}
         </aside>

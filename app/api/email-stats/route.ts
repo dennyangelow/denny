@@ -1,4 +1,4 @@
-// app/api/email-stats/route.ts — v3
+// app/api/email-stats/route.ts — v4
 //
 // ПОПРАВКИ v3 (спрямо v2) — "подобри статистиките както трябва":
 //   ✅ НОВО: workflowStats — active/completed/exited броячи ПО workflow
@@ -22,6 +22,9 @@
 
 import { NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabase'
+
+// ✅ v4: админ данни — никога не се кешират/не се изчисляват при билд
+export const dynamic = 'force-dynamic'
 
 const LEGACY_STEP_LABELS: Record<number, string> = {
   1: 'Welcome (ден 0)',

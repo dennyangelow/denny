@@ -1,4 +1,7 @@
-// app/sitemap.ts — v13
+// app/sitemap.ts — v14
+// ✅ v14: lastModified на статичните страници (/, /produkti, /blog) вече е датата на най-новата
+//    реално променена статия/продукт, а не "сега" при всяко генериране на sitemap-а. Постоянно
+//    променящата се дата кара Google да спре да вярва на <lastmod> изобщо.
 // ✅ ПРОМЯНА спрямо v12 (снимки в sitemap-а):
 //    1. Собствените Atlas Terra продукти вече подават ВСИЧКИ снимки —
 //       главна + галерия (етикети и т.н.). Преди: само image_url.
@@ -68,19 +71,16 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const staticPages: MetadataRoute.Sitemap = [
     {
       url:             BASE_URL,
-      lastModified:    new Date(),
       changeFrequency: 'weekly',
       priority:         1.0,
     },
     {
       url:             `${BASE_URL}/produkti`,
-      lastModified:    new Date(),
       changeFrequency: 'weekly',
       priority:         0.85,
     },
     {
       url:             `${BASE_URL}/blog`,
-      lastModified:    new Date(),
       changeFrequency: 'daily',
       priority:         0.8,
     },
@@ -221,8 +221,25 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
         : categoriesResult.value?.error)
   }
 
+  // ✅ v14: реални дати за статичните страници
+  const newest = (...lists: MetadataRoute.Sitemap[]): Date | undefined => {
+    let max = 0
+    for (const list of lists) for (const e of list) {
+      const t = e.lastModified ? new Date(e.lastModified).getTime() : 0
+      if (t > max) max = t
+    }
+    return max > 0 ? new Date(max) : undefined
+  }
+  const homeMod     = newest(blogPages, ownProductPages, affiliatePages, naruchnikPages)
+  const catalogMod  = newest(ownProductPages, affiliatePages)
+  const blogIndexMod = newest(blogPages)
+  const datedStatic: MetadataRoute.Sitemap = staticPages.map(p => {
+    const mod = p.url === BASE_URL ? homeMod : p.url.endsWith('/produkti') ? catalogMod : blogIndexMod
+    return mod ? { ...p, lastModified: mod } : p
+  })
+
   return [
-    ...staticPages,
+    ...datedStatic,
     ...ownProductPages,
     ...naruchnikPages,
     ...categoryPages,

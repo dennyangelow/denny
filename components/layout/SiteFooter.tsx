@@ -1,5 +1,10 @@
 'use client'
-// components/layout/SiteFooter.tsx — v8
+// components/layout/SiteFooter.tsx — v9
+// ✅ v9: /api/naruchnici и /api/blog се теглят ЛЕНИВО — чак когато footer-ът наближи viewport-а
+//    (IntersectionObserver, rootMargin 400px), вместо 2 заявки при всяко зареждане на страница.
+//    Резултатът се кешира на ниво модул → навигация между страници не дърпа пак.
+//    Вътрешните линкове са next/link (prefetch={false}); социалните — rel="noopener noreferrer".
+
 // ✅ ПРОМЯНА спрямо v7:
 //   - Социалните икони (FB/IG/YT/TT) вече са истински SVG лога, не букви.
 //   - Линковете им вече идват от settings (SettingsTab → "📱 Социални
@@ -22,7 +27,8 @@
 //   - Наръчниците се теглят динамично от /api/naruchnici вместо твърдо
 //     закодирани линкове — никога не сочи към остарял/грешен slug.
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
+import Link from 'next/link'
 
 const AFF = 'ref=dennyangelow'
 
@@ -108,36 +114,52 @@ function TiktokIcon() {
   )
 }
 
+// ✅ Кеш на ниво модул — оцелява при клиентска навигация между страници.
+let cachedNaruchnici: NaruchnikLink[] | null = null
+let cachedBlog: BlogLink[] | null = null
+
 export default function SiteFooter({ settings }: Props) {
-  const [naruchnici, setNaruchnici] = useState<NaruchnikLink[]>([])
-  const [blogPosts,  setBlogPosts]  = useState<BlogLink[]>([])
+  const [naruchnici, setNaruchnici] = useState<NaruchnikLink[]>(cachedNaruchnici ?? [])
+  const [blogPosts,  setBlogPosts]  = useState<BlogLink[]>(cachedBlog ?? [])
+  const footerRef = useRef<HTMLElement>(null)
 
   useEffect(() => {
+    if (cachedNaruchnici && cachedBlog) return
+    const el = footerRef.current
     let cancelled = false
-    fetch('/api/naruchnici')
-      .then(res => res.json())
-      .then(data => {
-        if (cancelled) return
-        const list = Array.isArray(data?.naruchnici) ? data.naruchnici : []
-        setNaruchnici(list.map((n: any) => ({ slug: n.slug, title: n.title, category: n.category })))
-      })
-      .catch(() => {}) // ✅ тих fail — footer-ът просто показва секцията без линкове
-    return () => { cancelled = true }
-  }, [])
+    let started = false
 
-  // ✅ До 9 последни блог поста — таван за showcase режима (3×3).
-  //    Компактният режим показва само първите 3 от същия списък.
-  useEffect(() => {
-    let cancelled = false
-    fetch('/api/blog?limit=9')
-      .then(res => res.json())
-      .then(data => {
-        if (cancelled) return
-        const list = Array.isArray(data?.posts) ? data.posts : []
-        setBlogPosts(list.map((p: any) => ({ slug: p.slug, title: p.title })))
-      })
-      .catch(() => {})
-    return () => { cancelled = true }
+    const load = () => {
+      if (started) return
+      started = true
+      if (!cachedNaruchnici) {
+        fetch('/api/naruchnici')
+          .then(res => res.json())
+          .then(data => {
+            const list = Array.isArray(data?.naruchnici) ? data.naruchnici : []
+            cachedNaruchnici = list.map((n: any) => ({ slug: n.slug, title: n.title, category: n.category }))
+            if (!cancelled) setNaruchnici(cachedNaruchnici!)
+          })
+          .catch(() => {})
+      }
+      if (!cachedBlog) {
+        fetch('/api/blog?limit=9')
+          .then(res => res.json())
+          .then(data => {
+            const list = Array.isArray(data?.posts) ? data.posts : []
+            cachedBlog = list.map((p: any) => ({ slug: p.slug, title: p.title }))
+            if (!cancelled) setBlogPosts(cachedBlog!)
+          })
+          .catch(() => {})
+      }
+    }
+
+    if (!el || typeof IntersectionObserver === 'undefined') { load(); return }
+    const io = new IntersectionObserver(entries => {
+      if (entries.some(e => e.isIntersecting)) { load(); io.disconnect() }
+    }, { rootMargin: '400px 0px' })
+    io.observe(el)
+    return () => { cancelled = true; io.disconnect() }
   }, [])
 
   // ✅ settings[key] → DEFAULTS[key] → никога undefined/празно в JSX-а
@@ -164,7 +186,7 @@ export default function SiteFooter({ settings }: Props) {
   const compactBlog = hasBlog && !isShowcase
 
   return (
-    <footer suppressHydrationWarning style={{
+    <footer ref={footerRef} suppressHydrationWarning style={{
       background: 'linear-gradient(180deg, #0a1f12 0%, #051a0d 100%)',
       color: 'rgba(255,255,255,0.5)',
       padding: '56px 24px 32px',
@@ -260,7 +282,7 @@ export default function SiteFooter({ settings }: Props) {
             {socialDefs.length > 0 && (
               <div className="sf-socials">
                 {socialDefs.map(s => (
-                  <a key={s.key} href={s.url} target="_blank" rel="noopener" className={`sf-social sf-social--${s.key}`} aria-label={s.label} title={s.label}>
+                  <a key={s.key} href={s.url} target="_blank" rel="noopener noreferrer" className={`sf-social sf-social--${s.key}`} aria-label={s.label} title={s.label}>
                     <s.Icon />
                   </a>
                 ))}
@@ -272,18 +294,18 @@ export default function SiteFooter({ settings }: Props) {
             <div className="sf-col-title">Наръчници</div>
             {/* ✅ Динамично от базата — никога не сочи към грешен/остарял slug */}
             {naruchnici.map(n => (
-              <a key={n.slug} href={`/naruchnik/${n.slug}`} className="sf-link">
+              <Link key={n.slug} href={`/naruchnik/${n.slug}`} prefetch={false} className="sf-link">
                 {emojiFor(n.category)} {n.title}
-              </a>
+              </Link>
             ))}
             {/* ✅ "Закотвено" в дъното на колоната (margin-top: auto) — за да
                 застане на точно същото ниво като "Контакт" в съседната
                 колона, без значение колко наръчника има в списъка отгоре. */}
             <div className="sf-col-divider">
               <div className="sf-col-title">Бързи линкове</div>
-              <a href="/#produkti" className="sf-link">Atlas Terra продукти</a>
-              <a href="/#ginegar" className="sf-link">Ginegar найлони</a>
-              <a href="/#faq" className="sf-link">Въпроси и отговори</a>
+              <Link href="/#atlas" prefetch={false} className="sf-link">Atlas Terra продукти</Link>
+              <Link href="/#ginegar" prefetch={false} className="sf-link">Ginegar найлони</Link>
+              <Link href="/#faq" prefetch={false} className="sf-link">Въпроси и отговори</Link>
             </div>
           </div>
 
@@ -297,7 +319,7 @@ export default function SiteFooter({ settings }: Props) {
               <div className="sf-col-title">Контакт</div>
               <p style={{ fontSize: 13.5, color: 'rgba(255,255,255,.5)', marginBottom: 6 }}>📧 <a href={`mailto:${email}`}>{email}</a></p>
               <p style={{ fontSize: 13.5, color: 'rgba(255,255,255,.5)', marginBottom: 6 }}>📞 <a href={`tel:${phone}`}>{phone}</a></p>
-              <p style={{ fontSize: 13.5, color: 'rgba(255,255,255,.5)', marginBottom: 6 }}>💬 <a href={`https://wa.me/${whatsappNumber}`} target="_blank" rel="noopener">WhatsApp</a></p>
+              <p style={{ fontSize: 13.5, color: 'rgba(255,255,255,.5)', marginBottom: 6 }}>💬 <a href={`https://wa.me/${whatsappNumber}`} target="_blank" rel="noopener noreferrer">WhatsApp</a></p>
               <p style={{ fontSize: 12, color: 'rgba(255,255,255,0.3)', lineHeight: 1.6 }}>Пон–Пет, 9:00–17:00 ч.</p>
             </div>
           </div>
@@ -308,11 +330,11 @@ export default function SiteFooter({ settings }: Props) {
             <div>
               <div className="sf-col-title">Блог</div>
               {blogPosts.slice(0, 3).map(p => (
-                <a key={p.slug} href={`/blog/${p.slug}`} className="sf-link">
+                <Link key={p.slug} href={`/blog/${p.slug}`} prefetch={false} className="sf-link">
                   📝 {p.title}
-                </a>
+                </Link>
               ))}
-              <a href="/blog" className="sf-link" style={{ color: '#86efac', fontWeight: 700 }}>Виж всички →</a>
+              <Link href="/blog" prefetch={false} className="sf-link" style={{ color: '#86efac', fontWeight: 700 }}>Виж всички →</Link>
             </div>
           )}
         </div>
@@ -322,13 +344,13 @@ export default function SiteFooter({ settings }: Props) {
           <div className="sf-blog-section">
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
               <div className="sf-col-title" style={{ marginBottom: 0 }}>📝 Последно в блога</div>
-              <a href="/blog" className="sf-link" style={{ color: '#86efac', fontWeight: 700, padding: 0 }}>Виж всички →</a>
+              <Link href="/blog" prefetch={false} className="sf-link" style={{ color: '#86efac', fontWeight: 700, padding: 0 }}>Виж всички →</Link>
             </div>
             <div className="sf-blog-grid">
               {blogPosts.map(p => (
-                <a key={p.slug} href={`/blog/${p.slug}`} className="sf-blog-link">
+                <Link key={p.slug} href={`/blog/${p.slug}`} prefetch={false} className="sf-blog-link">
                   {p.title}
-                </a>
+                </Link>
               ))}
             </div>
           </div>
@@ -337,6 +359,7 @@ export default function SiteFooter({ settings }: Props) {
         <div className="sf-divider" />
         <div className="sf-bottom">
           <div style={{ fontSize: 12, color: 'rgba(255,255,255,.25)' }}>© 2025–2026 Denny Angelow · Всички права запазени</div>
+          <Link href="/poveritelnost" prefetch={false} style={{ color: 'rgba(255,255,255,.4)', textDecoration: 'underline', fontSize: 12 }}>Политика за поверителност</Link>
           <a href="/admin" style={{ color: 'rgba(255,255,255,.12)', textDecoration: 'none', fontSize: 11 }}>Admin</a>
         </div>
       </div>

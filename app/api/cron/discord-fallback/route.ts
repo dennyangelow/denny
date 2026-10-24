@@ -1,4 +1,5 @@
-// app/api/cron/discord-fallback/route.ts — v3
+// app/api/cron/discord-fallback/route.ts — v5
+// ✅ v5: пак ползва lib/currency.ts (общ с email-templates.ts) — единен източник за символа.
 // ✅ Vercel Cron — пуска се на всеки 5 минути
 // Търси поръчки създадени преди >10 мин където discord_sent = false
 // и ги изпраща директно от DB данните
@@ -6,8 +7,7 @@
 // ✅ v2 → v3:
 //   Валутният символ беше hardcoded '€', независимо от settings.currency_symbol
 //   (виж 💶 Валута секцията в Настройки / lib/currency.ts). Сега се чете
-//   веднъж преди цикъла (getCurrencySymbol() вече кешира 1 минута, та едно
-//   извикване тук е евтино) и се подава на fmt() вместо фиксирания низ.
+//   веднъж преди цикъла (една заявка на цикъл) и се подава на fmt() вместо фиксирания низ.
 //
 // ✅ v1 → v2 (сигурност):
 //   1. Ако CRON_SECRET не е зададен, v1 сравняваше с "Bearer undefined" —

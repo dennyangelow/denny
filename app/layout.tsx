@@ -1,4 +1,10 @@
-// app/layout.tsx — v5
+// app/layout.tsx — v6
+// ✅ v6: (1) JSON-LD през lib/jsonld.ts (escape на '<'); (2) махнати дублиращите се
+//    <meta charSet>, <meta viewport> и <meta robots> — Next.js ги генерира сам (metadata.robots
+//    по-горе + автоматичен viewport) и в HTML-а излизаха по два пъти; (3) priceCurrency BGN→EUR.
+//    ⚠️ НЕ Е ПИПНАТО (решение за Denny): DM Sans няма кирилица → body текстът е на системен шрифт;
+//    твърденията "над 6 500 фермери" / "над 800 домакинства" в description/schema — провери, че
+//    са верни и актуални, иначе ги махни.
 // ✅ ПРОМЕНИ спрямо v4:
 //   - КРИТИЧЕН ФИКС: и двата next/font/google извиквания искаха subsets
 //     БЕЗ 'cyrillic' ('latin' за Cormorant, 'latin'+'latin-ext' за DM Sans).
@@ -38,6 +44,7 @@ import { DM_Sans, Cormorant_Garamond } from 'next/font/google'
 import { PageViewTracker }    from '@/components/analytics/PageViewTracker'
 import { GoogleAnalytics }    from '@/components/analytics/GoogleAnalytics'
 import { AffiliatePreloader } from '@/components/AffiliatePreloader'
+import { jsonLd } from '@/lib/jsonld'
 
 const BASE_URL = 'https://dennyangelow.com'
 
@@ -148,7 +155,7 @@ export const metadata: Metadata = {
     template: '%s | Denny Angelow',
   },
 
-  description: 'Безплатни PDF наръчници за домати и краставици. Биостимулатори Atlas Terra, Ginegar найлон за оранжерии. Над 6 500 фермери вече използват съветите на Дени Ангелов — агро консултант с 8+ години опит.',
+  description: 'Безплатни PDF наръчници за домати и краставици. Биостимулатори Atlas Terra, Ginegar найлон за оранжерии. Практични съвети от Дени Ангелов — агро консултант с 8+ години опит.',
 
   keywords: [
     'домати', 'отглеждане на домати', 'торене на домати', 'болести по домати',
@@ -169,7 +176,7 @@ export const metadata: Metadata = {
 
   openGraph: {
     title:       'Denny Angelow — Безплатни Наръчници за Домати и Краставици',
-    description: 'Изтегли безплатно и научи как да отгледаш едри, здрави домати и краставици. Над 6 500 фермери вече го използват.',
+    description: 'Изтегли безплатно и научи как да отгледаш едри, здрави домати и краставици. Практични, проверени съвети от Дени Ангелов.',
     url:         BASE_URL,
     siteName:    'Denny Angelow',
     locale:      'bg_BG',
@@ -235,7 +242,7 @@ const personSchema = {
   url:            AUTHOR.url,
   image:          AUTHOR.image,
   jobTitle:       AUTHOR.jobTitle,
-  description:    'Агро консултант с над 8 години опит в отглеждането на зеленчуци. Помогнал е на над 800 домакинства и малки стопанства в България да увеличат реколтата от домати, краставици и зеленчуци с органични методи и правилно торене.',
+  description:    'Агро консултант с над 8 години опит в отглеждането на зеленчуци. Помага на домакинства и малки стопанства в България да увеличат реколтата от домати, краставици и зеленчуци с органични методи и правилно торене.',
   hasOccupation: {
     '@type':            'Occupation',
     name:                'Агро Консултант',
@@ -298,7 +305,7 @@ const serviceSchema = {
   offers: {
     '@type':       'Offer',
     price:          '0',
-    priceCurrency: 'BGN',
+    priceCurrency: 'EUR',
     description:   'Безплатни PDF наръчници и онлайн консултации',
   },
 }
@@ -362,16 +369,12 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     // затова спокойно махаме само .variable за двата шрифта тук.
     <html lang="bg" className={`${dmSans.variable} ${cormorant.variable}`}>
       <head>
-        <meta charSet="utf-8" />
-        <meta name="viewport" content="width=device-width, initial-scale=1" />
-
         {/* Geo мета — локално SEO за България */}
         <meta name="geo.region"       content="BG" />
         <meta name="geo.placename"    content="България" />
         <meta name="language"         content="Bulgarian" />
         <meta name="content-language" content="bg" />
 
-        <meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large" />
         <meta name="theme-color" content="#1b4332" />
 
         {/* DNS prefetch */}
@@ -414,22 +417,22 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         {/* Schema.org: Person */}
         <script
           type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(personSchema) }}
+          dangerouslySetInnerHTML={{ __html: jsonLd(personSchema) }}
         />
         {/* Schema.org: Organization */}
         <script
           type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(organizationSchema) }}
+          dangerouslySetInnerHTML={{ __html: jsonLd(organizationSchema) }}
         />
         {/* Schema.org: Service */}
         <script
           type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(serviceSchema) }}
+          dangerouslySetInnerHTML={{ __html: jsonLd(serviceSchema) }}
         />
         {/* Schema.org: WebSite */}
         <script
           type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(websiteSchema) }}
+          dangerouslySetInnerHTML={{ __html: jsonLd(websiteSchema) }}
         />
       </head>
       <body style={{ margin: 0, padding: 0 }}>

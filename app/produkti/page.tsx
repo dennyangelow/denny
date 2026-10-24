@@ -1,12 +1,20 @@
-// app/produkti/page.tsx — v8
-// ✅ ПОПРАВКИ спрямо v7:
-//   - ФИКС (по решение): p.rating/p.review_count вече НЕ се ползват директно
-//     от affiliate_products — оказаха се ръчно въведени "правдоподобни"
-//     числа (напр. Калитех 4.8/5 · 18) без нито един реален отзив зад тях.
-//     Вместо това — една batch заявка към новата reviews таблица
-//     (getAggregateRatingsBatch), после реалните avg/count се "закачат"
-//     към всеки продукт преди да стигнат до schema-та и клиента. Само
-//     новата reviews система е източник на истина вече, навсякъде.
+// app/produkti/page.tsx — v9
+// ✅ v9 (спрямо v8):
+//   - КЛИЕНТСКИЯТ PAYLOAD е ~в пъти по-малък. Преди към ProduktCatalogClient отиваха ЦЕЛИТЕ редове
+//     на всички продукти (how_to_use, faq, reviews, пълни описания…) — и то ДВА пъти
+//     (products + sortedByClicks). Сега: само полетата, които картата/търсачката реално ползват
+//     (CATALOG_FIELDS), описанието е до 300 знака, а "Популярни" се подрежда на клиента от
+//     clickCounts. (Заявката остава select('*') нарочно — ако някоя колона липсва в базата,
+//     изрично избраните колони биха счупили цялата страница.)
+//   - title.absolute — root layout има template '%s | Denny Angelow', а заглавието вече завършва с
+//     него → "… | Denny Angelow | Denny Angelow" в <title>.
+//   - JSON-LD през jsonLd() — преди JSON.stringify без escape на "<" (описание със "</script>"
+//     затваряше тага → stored XSS).
+//   - Махнати 12-те отделни Product схеми: Google не позволява Product markup на списък/категория
+//     (само ItemList), а aggregateRating върху листинг страница е риск за ръчно наказание.
+//     ItemList със същите линкове остава; Product schema си стои на всяка /produkt/[slug].
+//   - към клиента отиват само 8-те footer ключа (pickFooterSettings), не всички настройки.
+// ✅ ПОПРАВКИ спрямо v7 (запазени): рейтингите идват САМО от reviews таблицата (batch заявка).
 
 import { Metadata }              from 'next'
 import { supabaseAdmin }         from '@/lib/supabase'
@@ -16,12 +24,14 @@ import '../homepage.css'
 import './produkti.css'
 import { getSettings } from '@/lib/settings'
 import { getHeaderCartConfig } from '@/lib/header-cart'
-// ✅ НОВО
 import { getAggregateRatingsBatch } from '@/lib/reviews'
+import { jsonLd } from '@/lib/jsonld'
+import { pickFooterSettings } from '@/lib/footer-settings'
 
 export const revalidate = 300
 
 const BASE_URL   = 'https://dennyangelow.com'
+// ВРЕМЕННО: общата снимка, докато не качиш public/og/produkti.jpg (1200×630). После върни на /og/produkti.jpg
 const OG_IMAGE   = `${BASE_URL}/og/produkti.jpg`
 const PAGE_TITLE = 'Всички Продукти — Проверени от Практиката | Denny Angelow'
 const PAGE_DESC  =
@@ -30,7 +40,8 @@ const PAGE_DESC  =
   'краставици и всички основни земеделски култури.'
 
 export const metadata: Metadata = {
-  title:       PAGE_TITLE,
+  // ✅ absolute: иначе root template-ът добавя " | Denny Angelow" втори път
+  title:       { absolute: PAGE_TITLE },
   description: PAGE_DESC,
   keywords: [
     'биостимулатори', 'торове за домати', 'фунгицид за домати', 'инсектицид',
@@ -119,6 +130,40 @@ async function getAllProducts(): Promise<AffiliateProduct[]> {
   }
 }
 
+// ── Само полетата, нужни на ProduktCatalogClient (карта + търсене + филтри) ──
+// Ако добавиш ново поле на картата в ProduktCatalogClient.tsx — добави го и тук.
+const CATALOG_FIELDS = [
+  'id', 'slug', 'name', 'subtitle', 'description', 'emoji', 'color',
+  'category_label', 'filter_groups', 'active_substance', 'crops',
+  'image_url', 'image_alt',
+  'badge_text', 'badge_color', 'tag_text',
+  'bullets', 'features',
+  'quarantine_days', 'volume', 'season',
+  'price', 'price_currency',
+] as const
+
+const DESC_LIMIT = 300 // описанието се ползва само за търсене
+
+function toCatalogProduct(
+  p: AffiliateProduct,
+  rating?: { avg: number; count: number },
+): AffiliateProduct {
+  const src = p as unknown as Record<string, unknown>
+  const out: Record<string, unknown> = {}
+  for (const k of CATALOG_FIELDS) {
+    const v = src[k]
+    if (v !== null && v !== undefined) out[k] = v
+  }
+  if (typeof out.description === 'string' && out.description.length > DESC_LIMIT) {
+    out.description = out.description.slice(0, DESC_LIMIT)
+  }
+  if (rating && rating.avg > 0 && rating.count > 0) {
+    out.rating       = rating.avg
+    out.review_count = rating.count
+  }
+  return out as unknown as AffiliateProduct
+}
+
 function buildBreadcrumb() {
   return {
     '@context': 'https://schema.org',
@@ -149,46 +194,6 @@ function buildItemList(products: AffiliateProduct[]) {
   }
 }
 
-// ✅ ФИКС: приема Map с реални рейтинги (от reviews таблицата) вместо да
-// чете p.rating/p.review_count директно от affiliate_products
-function buildProductSchemas(
-  products: AffiliateProduct[],
-  ratings: Map<string, { avg: number; count: number }>,
-) {
-  return products.slice(0, 12).map(p => {
-    const rating = ratings.get(p.id)
-    return {
-      '@context':  'https://schema.org',
-      '@type':     'Product',
-      name:        p.name,
-      description: p.description || p.subtitle,
-      image:       p.image_url ?? undefined,
-      url:         `${BASE_URL}/produkt/${p.slug}`,
-      sku:         p.slug,
-      brand:       { '@type': 'Brand', name: p.partner || 'AgroApteki' },
-      ...(p.price ? {
-        offers: {
-          '@type':       'Offer',
-          price:          Number(p.price).toFixed(2),
-          priceCurrency: p.price_currency || 'EUR',
-          availability:  'https://schema.org/InStock',
-          url:           `${BASE_URL}/produkt/${p.slug}`,
-          seller:        { '@type': 'Organization', name: p.partner || 'AgroApteki' },
-        },
-      } : {}),
-      ...(rating && rating.avg > 0 && rating.count > 0 ? {
-        aggregateRating: {
-          '@type':      'AggregateRating',
-          ratingValue:  rating.avg,
-          reviewCount:  rating.count,
-          bestRating:   5,
-          worstRating:  1,
-        },
-      } : {}),
-    }
-  })
-}
-
 export default async function ProduktiPage() {
   // ✅ Паралелни заявки — по-бързо.
   const [products, clickCounts, settings] = await Promise.all([
@@ -197,50 +202,39 @@ export default async function ProduktiPage() {
     getSettings(),
   ])
 
-  // ✅ НОВО — една batch заявка за реални рейтинги на ВСИЧКИ продукти наведнъж
-  // (вместо да четем неподкрепените p.rating/p.review_count колони)
+  // ✅ Една batch заявка за реални рейтинги на ВСИЧКИ продукти (не p.rating/p.review_count от
+  // affiliate_products — те бяха ръчно въведени числа без реални отзиви зад тях)
   const ratingsMap = await getAggregateRatingsBatch('affiliate_product', products.map(p => p.id))
 
-  // ✅ Закачаме реалните стойности към всеки продукт — замества старите
-  // p.rating/p.review_count навсякъде надолу по веригата (schema + клиент)
-  const productsWithRealRatings = products.map(p => {
-    const r = ratingsMap.get(p.id)
-    return { ...p, rating: r?.avg || undefined, review_count: r?.count || undefined }
-  })
+  // Слаби обекти за клиента — в оригиналния sort_order
+  const catalog = products.map(p => toCatalogProduct(p, ratingsMap.get(p.id)))
 
   const headerCart = getHeaderCartConfig(settings, 'produkti')
 
   const categories = Array.from(
-    new Set(productsWithRealRatings.map(p => p.category_label).filter(Boolean))
+    new Set(catalog.map(p => p.category_label).filter(Boolean))
   ) as string[]
 
-  // ✅ Сортираме по кликове за default view (популярни най-отгоре)
-  const sortedByClicks = [...productsWithRealRatings].sort((a, b) => {
-    const ca = clickCounts[a.slug] || 0
-    const cb = clickCounts[b.slug] || 0
-    return cb - ca  // DESC — най-кликвани първи
-  })
+  // Подредба по кликове — ползва се САМО за ItemList схемата (клиентът я смята сам от clickCounts)
+  const sortedByClicks = [...catalog].sort(
+    (a, b) => (clickCounts[b.slug] || 0) - (clickCounts[a.slug] || 0),
+  )
 
   return (
     <>
       <script type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(buildBreadcrumb()) }} />
+        dangerouslySetInnerHTML={{ __html: jsonLd(buildBreadcrumb()) }} />
       <script type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(buildItemList(sortedByClicks)) }} />
-      {buildProductSchemas(sortedByClicks, ratingsMap).map((schema, i) => (
-        <script key={i} type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(schema) }} />
-      ))}
+        dangerouslySetInnerHTML={{ __html: jsonLd(buildItemList(sortedByClicks)) }} />
 
       <ProduktCatalogClient
-        products={productsWithRealRatings}    // оригинален ред (sort_order) — за "По ред"
-        sortedByClicks={sortedByClicks}        // ✅ наредени по кликове — за "Популярни"
-        clickCounts={clickCounts}              // ✅ за показване на badge с брой кликове
+        products={catalog}               // оригинален ред (sort_order)
+        clickCounts={clickCounts}        // "Популярни" се подрежда на клиента + badge с кликове
         categories={categories}
         initialVisible={12}
-        initialSort="popular"                  // ✅ default: популярни
+        initialSort="popular"
         headerCart={headerCart}
-        settings={settings}
+        settings={pickFooterSettings(settings)}
       />
     </>
   )

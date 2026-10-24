@@ -1,5 +1,9 @@
 'use client'
-// app/blog/BlogListClient.tsx — v4
+// app/blog/BlogListClient.tsx — v5
+// ✅ v5: (1) IntersectionObserver ефектът зависи и от `visible` — преди, ако сентинелът оставаше във
+//    viewport-а след зареждане на партида, observer-ът не стреляше повторно и потребителят трябваше
+//    да скролне нагоре-надолу; (2) next/link (prefetch=false) вместо <a>; (3) дата през
+//    formatBlogDate (Europe/Sofia) — без hydration mismatch; (4) type=button + aria на chips.
 // ✅ v4 (спрямо v3):
 //   • Infinite scroll: cleanup на ефекта вече нулира loadingGuardRef/loading.
 //     Преди, ако се смени филтърът в 250-те ms закъснение, timeout-ът се
@@ -30,9 +34,10 @@
 //     бърз преглед за реален потребител + допълнителна crawl подсигуровка.
 
 import { useState, useMemo, useCallback, useEffect, useRef } from 'react'
+import Link from 'next/link'
 import { SafeImg } from '@/components/client/SafeImg'
 import type { BlogListPost, BlogCategory } from '@/lib/blog'
-import { categoryLabel, categoryEmoji, deriveExcerpt } from '@/lib/blog'
+import { categoryLabel, categoryEmoji, deriveExcerpt, formatBlogDate } from '@/lib/blog'
 
 const BATCH = 9
 
@@ -126,7 +131,7 @@ export default function BlogListClient({ posts, categories, initialVisible = BAT
       loadingGuardRef.current = false
       setLoading(false)
     }
-  }, [hasMore, loadMore])
+  }, [hasMore, loadMore, visible])
 
   const handleFilter = useCallback((cat: string) => {
     setActiveFilter(cat)
@@ -145,7 +150,7 @@ export default function BlogListClient({ posts, categories, initialVisible = BAT
       <div className="blog-hero">
         <div className="blog-hero-inner">
           <nav className="blog-breadcrumb" aria-label="Breadcrumb">
-            <a href="/">Начало</a><span>/</span><span>Блог</span>
+            <Link href="/" prefetch={false}>Начало</Link><span>/</span><span>Блог</span>
           </nav>
           <h1 className="blog-hero-title">Блог за градинари и фермери</h1>
           <p className="blog-hero-sub">
@@ -155,6 +160,7 @@ export default function BlogListClient({ posts, categories, initialVisible = BAT
           <div id="blog-grid-anchor" className="blog-cat-filters" role="group" aria-label="Филтър по категория">
             <button
               type="button"
+              aria-pressed={activeFilter === 'all'}
               className={`blog-cat-chip${activeFilter === 'all' ? ' blog-cat-chip--active' : ''}`}
               onClick={() => handleFilter('all')}
             >
@@ -167,6 +173,7 @@ export default function BlogListClient({ posts, categories, initialVisible = BAT
                 <button
                   key={c.slug}
                   type="button"
+                  aria-pressed={activeFilter === c.slug}
                   className={`blog-cat-chip${activeFilter === c.slug ? ' blog-cat-chip--active' : ''}`}
                   onClick={() => handleFilter(c.slug)}
                 >
@@ -204,7 +211,7 @@ export default function BlogListClient({ posts, categories, initialVisible = BAT
                 //    .blog-card-cat е absolute спрямо него, значи е валиден
                 //    HTML (два съседни линка), не линк-в-линк.
                 <div key={post.id} className="blog-card">
-                  <a href={`/blog/${post.slug}`} className="blog-card-link">
+                  <Link href={`/blog/${post.slug}`} prefetch={false} className="blog-card-link">
                     <div className="blog-card-img-wrap">
                       {post.cover_image_url && (
                         <SafeImg
@@ -224,16 +231,16 @@ export default function BlogListClient({ posts, categories, initialVisible = BAT
                       <p className="blog-card-excerpt">{deriveExcerpt(post)}</p>
                       <div className="blog-card-meta">
                         {post.published_at && (
-                          <span>{new Date(post.published_at).toLocaleDateString('bg-BG', { day: 'numeric', month: 'long', year: 'numeric' })}</span>
+                          <span>{formatBlogDate(post.published_at)}</span>
                         )}
                         {post.reading_time_minutes && <span>· {post.reading_time_minutes} мин четене</span>}
                       </div>
                     </div>
-                  </a>
+                  </Link>
                   {post.category && categories.some(c => c.slug === post.category) && (
-                    <a href={`/blog/${post.category}`} className="blog-card-cat">
+                    <Link href={`/blog/${post.category}`} prefetch={false} className="blog-card-cat">
                       {categoryEmoji(post.category, categories)} {categoryLabel(post.category, categories)}
-                    </a>
+                    </Link>
                   )}
                 </div>
               ))}
@@ -266,9 +273,9 @@ export default function BlogListClient({ posts, categories, initialVisible = BAT
             <h2 className="blog-all-links-title">Всички статии (А-Я)</h2>
             <div className="blog-all-links-grid">
               {allSorted.map(p => (
-                <a key={p.id} href={`/blog/${p.slug}`} className="blog-all-links-item">
+                <Link key={p.id} href={`/blog/${p.slug}`} prefetch={false} className="blog-all-links-item">
                   {p.title}
-                </a>
+                </Link>
               ))}
             </div>
           </div>

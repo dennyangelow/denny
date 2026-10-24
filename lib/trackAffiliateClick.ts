@@ -1,9 +1,33 @@
-// lib/trackAffiliateClick.ts
+// lib/trackAffiliateClick.ts — v3
 // Извиква се на ВСЕКИ клик върху афилиейт линк — от Client Components
+//
+// ✅ v3:
+//   • partnerFromUrl(href) — извежда търговеца от адреса на линка ("https://www.agroapteki.com/x" → "agroapteki").
+//     Нужно е, защото 5 407 клика в базата са със partner = "category": категорийните линкове (category_links)
+//     нямаха попълнен partner и кодът падаше на резервната стойност "category" → не се знаеше при кой търговец
+//     отива кликът. Сега липсващият partner се извежда от самия линк.
+//   • празен/липсващ partner вече не се губи (route-ът връща 400 без partner) → пада на "unknown".
 
 // ✅ v2: праща internal=true, ако устройството е маркирано с ?da_internal=1 (виж PageViewTracker.tsx)
 function isInternalDevice(): boolean {
   try { return localStorage.getItem('da_internal') === '1' } catch { return false }
+}
+
+/** "https://www.agroapteki.com/shop/x" → "agroapteki"; вътрешен/невалиден адрес → "". */
+export function partnerFromUrl(href: string | null | undefined): string {
+  if (!href) return ''
+  try {
+    const host  = new URL(href).hostname.toLowerCase().replace(/^www\./, '')
+    const parts = host.split('.').filter(Boolean)
+    if (parts.length === 0) return ''
+    // "foo.co.uk" → "foo"; "shop.agroapteki.com" → "agroapteki"
+    const SECOND_LEVEL = new Set(['co', 'com', 'org', 'net', 'gov', 'edu'])
+    let label = parts.length >= 2 ? parts[parts.length - 2] : parts[0]
+    if (SECOND_LEVEL.has(label) && parts.length >= 3) label = parts[parts.length - 3]
+    return label.replace(/[^a-z0-9-]/g, '').slice(0, 60)
+  } catch {
+    return ''
+  }
 }
 
 export async function trackAffiliateClick(
@@ -16,6 +40,7 @@ export async function trackAffiliateClick(
   source?: string,
 ): Promise<void> {
   try {
+    partner = (partner || '').trim() || 'unknown'
     await fetch('/api/analytics/affiliate-click', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

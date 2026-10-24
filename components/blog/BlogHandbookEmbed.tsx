@@ -1,5 +1,7 @@
 'use client'
-// components/blog/BlogHandbookEmbed.tsx — v6
+// components/blog/BlogHandbookEmbed.tsx — v7
+// ✅ v7: корицата минава през SafeImg (next/image оптимизация + fallback при счупена снимка)
+//    вместо суров <img> с оригиналния голям файл.
 // ✅ ПРОМЯНА спрямо v5:
 //   1) НОВ prop postSlug → lead-ът се записва с utm_source='blog',
 //      utm_medium='handbook-embed', utm_campaign='blog-<slug на статията>'.
@@ -24,6 +26,7 @@
 //      и несигурност дали наистина получава файла веднага.
 
 import { useState } from 'react'
+import { SafeImg } from '@/components/client/SafeImg'
 import { validateName, validateEmail, validatePhone } from '@/lib/validation'
 
 export interface ResolvedHandbook {
@@ -87,7 +90,7 @@ export function BlogHandbookEmbed({ handbook, note, variant = 'context', postSlu
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           email: email.trim(), name: name.trim(), phone: phone.trim(),
-          source: 'blog', naruchnik_slug: handbook.slug,
+          source: 'blog', naruchnik_slug: handbook.slug, consent: true,
           // ✅ v6: атрибуция — коя статия носи контакта
           utm_source: 'blog', utm_medium: 'handbook-embed',
           utm_campaign: postSlug ? `blog-${postSlug}` : 'blog',
@@ -151,8 +154,16 @@ export function BlogHandbookEmbed({ handbook, note, variant = 'context', postSlu
       <div className="bp-handbook-embed-body">
         <div className="bp-handbook-embed-img" style={{ background: `${color}12` }}>
           {handbook.cover_image_url ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={handbook.cover_image_url} alt={handbook.title} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+            <SafeImg
+              src={handbook.cover_image_url}
+              alt={handbook.title}
+              width={160}
+              height={160}
+              sizes="80px"
+              quality={70}
+              fallbackEmoji={handbook.emoji || '📘'}
+              style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+            />
           ) : (
             <span style={{ fontSize: 30 }}>{handbook.emoji || '📘'}</span>
           )}
@@ -226,6 +237,9 @@ export function BlogHandbookEmbed({ handbook, note, variant = 'context', postSlu
             >
               {status === 'loading' ? '⏳ Подготвям...' : '📥 Изпрати ми наръчника →'}
             </button>
+            <p style={{ fontSize: 11.5, color: '#6b7280', lineHeight: 1.5, margin: '8px 0 0' }}>
+              С изпращането се съгласяваш да получаваш полезни съвети по имейл. Отписваш се по всяко време. <a href="/poveritelnost" target="_blank" rel="noopener" style={{ color: 'inherit', textDecoration: 'underline' }}>Поверителност</a>
+            </p>
             <TrustRow />
           </div>
         </div>

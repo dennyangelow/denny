@@ -1,4 +1,6 @@
-// app/api/reviews/route.ts — v1
+// app/api/reviews/route.ts — v2
+// ✅ v2: след POST се ревалидира страницата на продукта/наръчника (revalidateReviewEntity);
+//    rating трябва да е число 1–5 (преди низ като "abc" минаваше проверката).
 // Admin CRUD за обединената reviews таблица. Защитено през middleware.ts
 // (вече добавен '/api/reviews' в PROTECTED_API_PREFIXES).
 //
@@ -8,6 +10,7 @@
 
 import { NextRequest, NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabase'
+import { revalidateReviewEntity } from '@/lib/revalidate-review'
 
 export async function GET(req: NextRequest) {
   const sp          = req.nextUrl.searchParams
@@ -38,7 +41,8 @@ export async function POST(req: NextRequest) {
         { status: 400 }
       )
     }
-    if (body.rating < 1 || body.rating > 5) {
+    body.rating = Number(body.rating)
+    if (!Number.isFinite(body.rating) || body.rating < 1 || body.rating > 5) {
       return NextResponse.json({ error: 'rating трябва да е между 1 и 5' }, { status: 400 })
     }
 
@@ -52,6 +56,7 @@ export async function POST(req: NextRequest) {
       .single()
 
     if (error) return NextResponse.json({ error: error.message }, { status: 500 })
+    await revalidateReviewEntity(data?.entity_type, data?.entity_id)
     return NextResponse.json({ review: data }, { status: 201 })
   } catch (error: any) {
     return NextResponse.json({ error: error.message }, { status: 500 })

@@ -137,7 +137,7 @@ export function HandbooksPanel({
       //    submitError и НЕ сваля файла при отхвърлен лийд.
       const leadRes  = await fetch('/api/leads', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: hbEmail.trim(), name: hbName.trim(), phone: hbPhone.trim(), source: 'naruchnik', naruchnik_slug: slug }),
+        body: JSON.stringify({ email: hbEmail.trim(), name: hbName.trim(), phone: hbPhone.trim(), source: 'naruchnik', naruchnik_slug: slug, consent: true }),
       })
       const leadData = await leadRes.json().catch(() => ({}))
       if (!leadRes.ok) {
@@ -350,6 +350,9 @@ export function HandbooksPanel({
             >
               {hbLoading ? '⏳ Подготвям наръчника...' : isValid ? '📥 Изтегли Сега →' : '📋 Попълни всички полета'}
             </button>
+            <p style={{ fontSize: 12, color: '#6b7280', lineHeight: 1.5, margin: '10px 2px 0', textAlign: 'center' }}>
+              С изтеглянето се съгласяваш да получаваш полезни съвети по имейл. Отписваш се по всяко време. <a href="/poveritelnost" target="_blank" rel="noopener" style={{ color: '#15803d', textDecoration: 'underline' }}>Политика за поверителност</a>
+            </p>
           </div>
         </div>
 

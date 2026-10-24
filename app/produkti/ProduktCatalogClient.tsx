@@ -1,5 +1,18 @@
 'use client'
-// app/produkti/ProduktCatalogClient.tsx — v4
+// app/produkti/ProduktCatalogClient.tsx — v5
+// ✅ v5 (спрямо v4):
+//   - "Популярни" се подрежда тук от clickCounts (сървърът вече не праща втори пълен масив
+//     sortedByClicks — payload-ът падна ~двойно).
+//   - Скролът вече е IntersectionObserver (rootMargin 500px), не scroll listener с
+//     getBoundingClientRect() на всяко събитие (форсиран reflow). Фалшивият "loading" с
+//     скелет-карти махнат — данните са вече в паметта, скелетите просто премигваха 2 кадъра.
+//   - Автокомплийтът е истински combobox: ↑/↓ избират, Enter отваря, Esc затваря
+//     (aria-activedescendant). Преди имаше role="combobox" без клавиатурна навигация.
+//   - <a> → next/link с prefetch={false} (81 линка в A-Я списъка нямаше да се prefetch-нат),
+//     избор от автокомплийта — router.push вместо window.location.href (пълно презареждане).
+//   - overflowX:'clip' вместо 'hidden' — hidden прави обвивката scroll-контейнер и чупи
+//     position:sticky на хедъра.
+//   - рейтингът е с 1 знак (4.7/5, не 4.666666), "1 отзив" в ед. число, вярна кавичка „…“.
 // ✅ НОВИ ФУНКЦИИ спрямо v3:
 //   1. Autocomplete търсачка — instant dropdown с до 5 резултата при писане
 //   2. Сортиране: "Популярни" (по кликове) / "По ред" (sort_order) / "А-Я" (азбучен)
@@ -8,6 +21,8 @@
 //   5. Запазено всичко от v3 — нищо не е премахнато
 
 import { useState, useMemo, useEffect, useRef, useCallback } from 'react'
+import Link from 'next/link'
+import { useRouter } from 'next/navigation'
 import type { AffiliateProduct } from '@/lib/affiliate'
 import { getRating } from '@/lib/affiliate'
 // ✅ НОВО: обединеният header + admin-управляемата конфигурация за
@@ -29,8 +44,7 @@ type SortMode = 'popular' | 'order' | 'alpha'
 
 interface Props {
   products:        AffiliateProduct[]   // оригинален ред (sort_order)
-  sortedByClicks?: AffiliateProduct[]   // наредени по кликове (от сървъра)
-  clickCounts?:    Record<string, number> // брой кликове по slug
+  clickCounts?:    Record<string, number> // брой кликове по slug — за подредба "Популярни"
   categories:      string[]
   initialVisible?: number
   initialSort?:    SortMode
@@ -146,33 +160,17 @@ function Stars({ rating }: { rating: number }) {
   )
 }
 
-function SkeletonCard() {
-  return (
-    // ⚠️ ФИКС (Agentic Browsing "Accessibility tree is not well-formed"):
-    // Родителят .pk-grid е role="list" — ARIA спецификацията изисква ВСИЧКИ
-    // директни деца да са role="listitem" (или <li>). SkeletonCard е обикновен
-    // div без роля → невалидна parent-child ARIA връзка. role="presentation"
-    // маха елемента от изискването, без да пипа визуалното поведение.
-    <div className="pk-card pk-skeleton" role="presentation" aria-hidden="true">
-      <div className="pk-skel-img" />
-      <div className="pk-card-body" style={{ gap:8 }}>
-        <div className="pk-skel-line" style={{ width:'40%', height:10 }} />
-        <div className="pk-skel-line" style={{ width:'75%', height:18 }} />
-        <div className="pk-skel-line" style={{ width:'90%', height:12 }} />
-        <div className="pk-skel-line" style={{ width:'60%', height:12 }} />
-        <div className="pk-skel-line" style={{ width:'100%', height:36, borderRadius:10, marginTop:8 }} />
-      </div>
-    </div>
-  )
-}
-
 // ── Autocomplete dropdown ────────────────────────────────────────────────────
 function SearchDropdown({
   results,
+  activeIndex,
   onSelect,
+  onHover,
 }: {
   results: AffiliateProduct[]
+  activeIndex: number
   onSelect: (p: AffiliateProduct) => void
+  onHover: (i: number) => void
 }) {
   if (results.length === 0) return null
   return (
@@ -181,28 +179,34 @@ function SearchDropdown({
       role="listbox"
       aria-label="Резултати от търсенето"
       style={{
-      position: 'absolute',
-      top: 'calc(100% + 6px)',
-      left: 0, right: 0,
-      background: '#fff',
-      border: '1.5px solid #e2e8f0',
-      borderRadius: 14,
-      boxShadow: '0 8px 32px rgba(0,0,0,.12)',
-      zIndex: 100,
-      overflow: 'hidden',
-    }}>
-      {results.map(p => (
+        position: 'absolute',
+        top: 'calc(100% + 6px)',
+        left: 0, right: 0,
+        background: '#fff',
+        border: '1.5px solid #e2e8f0',
+        borderRadius: 14,
+        boxShadow: '0 8px 32px rgba(0,0,0,.12)',
+        zIndex: 100,
+        overflow: 'hidden',
+      }}
+    >
+      {results.map((p, i) => (
         <button
           key={p.id}
+          id={`pk-opt-${i}`}
+          type="button"
           role="option"
+          aria-selected={i === activeIndex}
+          tabIndex={-1}
           onClick={() => onSelect(p)}
+          onMouseEnter={() => onHover(i)}
           style={{
             display: 'flex',
             alignItems: 'center',
             gap: 11,
             width: '100%',
             padding: '10px 14px',
-            background: 'none',
+            background: i === activeIndex ? '#f0fdf4' : 'none',
             border: 'none',
             borderBottom: '1px solid #f1f5f9',
             cursor: 'pointer',
@@ -210,14 +214,12 @@ function SearchDropdown({
             fontFamily: "var(--font-dm-sans), sans-serif",
             transition: 'background .12s',
           }}
-          onMouseEnter={e => (e.currentTarget.style.background = '#f0fdf4')}
-          onMouseLeave={e => (e.currentTarget.style.background = 'none')}
         >
           {p.image_url ? (
-            <img src={p.image_url} alt={p.name} width={36} height={36}
+            <img src={p.image_url} alt="" width={36} height={36} loading="lazy"
               style={{ width:36, height:36, objectFit:'contain', borderRadius:8, flexShrink:0, mixBlendMode:'multiply' }} />
           ) : (
-            <span style={{ fontSize:22, flexShrink:0, width:36, textAlign:'center' }}>{p.emoji || '🌿'}</span>
+            <span style={{ fontSize:22, flexShrink:0, width:36, textAlign:'center' }} aria-hidden="true">{p.emoji || '🌿'}</span>
           )}
           <div style={{ flex:1, minWidth:0 }}>
             <div style={{ fontSize:13.5, fontWeight:700, color:'#0f172a', overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>
@@ -227,11 +229,11 @@ function SearchDropdown({
               {p.category_label || p.subtitle}
             </div>
           </div>
-          <span style={{ fontSize:11, color:'#9ca3af', flexShrink:0 }}>→</span>
+          <span style={{ fontSize:11, color:'#9ca3af', flexShrink:0 }} aria-hidden="true">→</span>
         </button>
       ))}
       <div style={{ padding:'8px 14px', fontSize:11, color:'#9ca3af', textAlign:'center' }}>
-        Натисни Enter за всички резултати
+        ↑↓ за избор · Enter за отваряне · Esc за затваряне
       </div>
     </div>
   )
@@ -239,7 +241,6 @@ function SearchDropdown({
 
 export function ProduktCatalogClient({
   products,
-  sortedByClicks,
   clickCounts = {},
   categories,
   initialVisible = BATCH,
@@ -252,7 +253,8 @@ export function ProduktCatalogClient({
   const [searchFocus,  setSearchFocus]  = useState(false)
   const [sortMode,     setSortMode]     = useState<SortMode>(initialSort)
   const [visible,      setVisible]      = useState(initialVisible)
-  const [loading,      setLoading]      = useState(false)
+  const [activeIdx,    setActiveIdx]    = useState(-1)
+  const router = useRouter()
 
   const searchRef    = useRef<HTMLInputElement>(null)
   const dropdownRef  = useRef<HTMLDivElement>(null)
@@ -282,10 +284,13 @@ export function ProduktCatalogClient({
 
   // ── Базов списък спрямо sort mode ────────────────────────────────────────
   const baseList = useMemo(() => {
-    if (sortMode === 'popular' && sortedByClicks) return sortedByClicks
+    if (sortMode === 'popular') {
+      // стабилна сортировка: при равни кликове остава оригиналният sort_order
+      return [...products].sort((a, b) => (clickCounts[b.slug] || 0) - (clickCounts[a.slug] || 0))
+    }
     if (sortMode === 'alpha')  return [...products].sort((a, b) => a.name.localeCompare(b.name, 'bg'))
     return products  // 'order' — sort_order от DB
-  }, [sortMode, products, sortedByClicks])
+  }, [sortMode, products, clickCounts])
 
   // ── Автокомплийт резултати (max 5, само при focus + писане) ─────────────
   const autocompleteResults = useMemo(() => {
@@ -330,47 +335,24 @@ export function ProduktCatalogClient({
     setVisible(v => v + BATCH)
   }, [])
 
-  const visibleCards  = filtered.slice(0, visible)
-  const hasMore       = visible < filtered.length
-  const skeletonCount = hasMore ? Math.min(BATCH, filtered.length - visible) : 0
+  const visibleCards = filtered.slice(0, visible)
+  const hasMore      = visible < filtered.length
 
-  // ✅ ПРЕМАХНАТ IntersectionObserver изцяло — заменен с обикновен scroll
-  // listener + getBoundingClientRect(). По-примитивно, но не зависи от
-  // observer semantics/browser quirks — сработва навсякъде без изключение.
-  const sentinelElRef   = useRef<HTMLDivElement>(null)
-  const loadingGuardRef = useRef(false)
-
+  // ✅ IntersectionObserver върху невидим sentinel в края на grid-а. visible е в зависимостите:
+  // след всяко зареждане observer-ът се създава наново и ако sentinel-ът още е в зоната (дълъг
+  // екран), веднага зарежда следващата порция — без guard флагове и без scroll listener.
+  const sentinelElRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!hasMore) return
-
-    const checkScroll = () => {
-      if (loadingGuardRef.current) return
-      const el = sentinelElRef.current
-      if (!el) return
-      const rect = el.getBoundingClientRect()
-      // Зарежда, когато sentinel-ът е на разстояние ≤500px от долния край на екрана
-      if (rect.top <= window.innerHeight + 500) {
-        loadingGuardRef.current = true
-        setLoading(true)
-        requestAnimationFrame(() => {
-          loadMore()
-          requestAnimationFrame(() => {
-            setLoading(false)
-            loadingGuardRef.current = false
-          })
-        })
-      }
-    }
-
-    window.addEventListener('scroll', checkScroll, { passive: true })
-    window.addEventListener('resize', checkScroll)
-    checkScroll()  // веднага при mount — за къси списъци, вече видими без скрол
-
-    return () => {
-      window.removeEventListener('scroll', checkScroll)
-      window.removeEventListener('resize', checkScroll)
-    }
-  }, [hasMore, loadMore])
+    const el = sentinelElRef.current
+    if (!el || typeof IntersectionObserver === 'undefined') return // има и ръчен бутон "Зареди още"
+    const io = new IntersectionObserver(
+      entries => { if (entries.some(e => e.isIntersecting)) loadMore() },
+      { rootMargin: '500px 0px' },
+    )
+    io.observe(el)
+    return () => io.disconnect()
+  }, [hasMore, visible, loadMore])
 
   // ── Handlers ─────────────────────────────────────────────────────────────
   const handleFilter = useCallback((cat: string) => {
@@ -387,10 +369,12 @@ export function ProduktCatalogClient({
 
   // При избор от dropdown — отиваме директно на продуктовата страница
   const handleAutocompleteSelect = useCallback((p: AffiliateProduct) => {
-    window.location.href = `/produkt/${p.slug}`
-  }, [])
+    router.push(`/produkt/${p.slug}`)
+  }, [router])
 
   const showDropdown = searchFocus && search.length >= 2 && autocompleteResults.length > 0
+  // при ново търсене — нищо не е избрано
+  useEffect(() => { setActiveIdx(-1) }, [search])
 
   /* ══════════════════════════════════════════════════════════════════════════ */
   return (
@@ -398,7 +382,7 @@ export function ProduktCatalogClient({
       fontFamily: "var(--font-dm-sans),-apple-system,sans-serif",
       background: '#fafaf8',
       minHeight:  '100vh',
-      overflowX:  'hidden',
+      overflowX:  'clip',
     }}>
 
       {/* ══ HEADER — обединен компонент; количката е изключена по подразбиране
@@ -415,7 +399,7 @@ export function ProduktCatalogClient({
         <div className="pk-hero-line" />
         <div className="pk-hero-inner">
           <nav className="pk-bc" aria-label="Навигация">
-            <a href="/">Начало</a>
+            <Link href="/" prefetch={false}>Начало</Link>
             <span aria-hidden="true">›</span>
             <strong>Продукти</strong>
           </nav>
@@ -447,8 +431,18 @@ export function ProduktCatalogClient({
               onChange={e => { setSearch(e.target.value); setVisible(initialVisible) }}
               onFocus={() => setSearchFocus(true)}
               onKeyDown={e => {
-                if (e.key === 'Escape') { setSearchFocus(false); setSearch('') }
-                if (e.key === 'Enter')  { setSearchFocus(false) }
+                const n = autocompleteResults.length
+                if (e.key === 'ArrowDown' && showDropdown) { e.preventDefault(); setActiveIdx(i => (i + 1) % n) }
+                else if (e.key === 'ArrowUp' && showDropdown) { e.preventDefault(); setActiveIdx(i => (i <= 0 ? n - 1 : i - 1)) }
+                else if (e.key === 'Enter') {
+                  if (showDropdown && activeIdx >= 0 && autocompleteResults[activeIdx]) {
+                    e.preventDefault()
+                    handleAutocompleteSelect(autocompleteResults[activeIdx])
+                  } else {
+                    setSearchFocus(false)
+                  }
+                }
+                else if (e.key === 'Escape') { setSearchFocus(false); setSearch('') }
               }}
               aria-label="Търсене в продуктите"
               // ⚠️ ФИКС (Agentic Browsing "Elements must only use supported
@@ -459,6 +453,7 @@ export function ProduktCatalogClient({
               // резултатите (виж SearchDropdown по-долу).
               role="combobox"
               aria-controls="pk-search-listbox"
+              aria-activedescendant={showDropdown && activeIdx >= 0 ? `pk-opt-${activeIdx}` : undefined}
               aria-autocomplete="list"
               aria-expanded={showDropdown}
               autoComplete="off"
@@ -472,7 +467,9 @@ export function ProduktCatalogClient({
               <div ref={dropdownRef}>
                 <SearchDropdown
                   results={autocompleteResults}
+                  activeIndex={activeIdx}
                   onSelect={handleAutocompleteSelect}
+                  onHover={setActiveIdx}
                 />
               </div>
             )}
@@ -538,7 +535,7 @@ export function ProduktCatalogClient({
           <p className="pk-count" role="status" aria-live="polite">
             {filtered.length} продукт{filtered.length !== 1 ? 'а' : ''}
             {activeFilter !== 'all' && ` · ${activeFilter}`}
-            {search && ` · „${search}"`}
+            {search && ` · „${search}“`}
           </p>
         )}
 
@@ -547,7 +544,7 @@ export function ProduktCatalogClient({
           <div className="pk-empty" role="status">
             <div style={{ fontSize:48, marginBottom:14 }}>🌿</div>
             <p style={{ fontSize:15, color:'#6b7280', marginBottom:18 }}>
-              Няма продукти за <strong>„{search}"</strong>
+              Няма продукти за <strong>„{search}“</strong>
             </p>
             <button className="pk-empty-btn" onClick={handleClearSearch}>
               Покажи всички
@@ -583,7 +580,7 @@ export function ProduktCatalogClient({
                   <div key={p.id} className="pk-card" role="listitem">
 
                     {/* Снимка */}
-                    <a href={pageUrl} className="pk-card-img-wrap" tabIndex={-1} aria-hidden="true">
+                    <Link href={pageUrl} prefetch={false} className="pk-card-img-wrap" tabIndex={-1} aria-hidden="true">
                       {p.badge_text && (
                         <span className="pk-badge" style={{ background: p.badge_color || color }}>
                           {p.badge_text}
@@ -639,7 +636,7 @@ export function ProduktCatalogClient({
                       ) : (
                         <span style={{ fontSize:64 }} aria-hidden="true">{p.emoji || '🌿'}</span>
                       )}
-                    </a>
+                    </Link>
 
                     {/* Тяло */}
                     <div className="pk-card-body">
@@ -662,9 +659,9 @@ export function ProduktCatalogClient({
                         </div>
                       )}
 
-                      <a href={pageUrl} style={{ textDecoration:'none' }}>
+                      <Link href={pageUrl} prefetch={false} style={{ textDecoration:'none' }}>
                         <h2 className="pk-card-title">{p.name}</h2>
-                      </a>
+                      </Link>
 
                       {p.subtitle && <p className="pk-card-sub">{p.subtitle}</p>}
 
@@ -675,9 +672,11 @@ export function ProduktCatalogClient({
                       {rating > 0 && (
                         <div style={{ display:'flex', alignItems:'center', gap:6, marginBottom:8 }}>
                           <Stars rating={rating} />
-                          <span style={{ fontSize:12, fontWeight:700, color:'#374151' }}>{rating}/5</span>
-                          {p.review_count && (
-                            <span style={{ fontSize:11, color:'#9ca3af' }}>({p.review_count})</span>
+                          <span style={{ fontSize:12, fontWeight:700, color:'#374151' }}>{rating.toFixed(1)}/5</span>
+                          {Number(p.review_count) > 0 && (
+                            <span style={{ fontSize:11, color:'#9ca3af' }}>
+                              ({p.review_count} {Number(p.review_count) === 1 ? 'отзив' : 'отзива'})
+                            </span>
                           )}
                         </div>
                       )}
@@ -715,8 +714,9 @@ export function ProduktCatalogClient({
                         </div>
                       )}
 
-                      <a
+                      <Link
                         href={pageUrl}
+                        prefetch={false}
                         className="pk-cta-btn"
                         style={{
                           background: `linear-gradient(135deg,${color},${color}dd)`,
@@ -724,19 +724,15 @@ export function ProduktCatalogClient({
                         }}
                       >
                         Прочети повече →
-                      </a>
+                      </Link>
                     </div>
                   </div>
                 )
               })}
 
-              {loading && Array.from({ length: skeletonCount }).map((_, i) => (
-                <SkeletonCard key={`sk-${i}`} />
-              ))}
-
               {hasMore && (
-                // ⚠️ ФИКС (Agentic Browsing): вижте коментара при SkeletonCard —
-                // същото нарушение, същият фикс.
+                // ⚠️ ФИКС (Agentic Browsing): .pk-grid е role="list" — деца без роля са невалидни;
+                // sentinel-ът е декоративен → role="presentation".
                 <div ref={sentinelElRef} className="pk-sentinel" role="presentation" aria-hidden="true" style={{ gridColumn:'1/-1' }} />
               )}
             </div>
@@ -770,9 +766,9 @@ export function ProduktCatalogClient({
               {[...products]
                 .sort((a, b) => a.name.localeCompare(b.name, 'bg'))
                 .map(p => (
-                  <a key={p.id} href={`/produkt/${p.slug}`} className="pk-all-links-item">
+                  <Link key={p.id} href={`/produkt/${p.slug}`} prefetch={false} className="pk-all-links-item">
                     {p.name}
-                  </a>
+                  </Link>
                 ))}
             </div>
           </div>
@@ -787,8 +783,8 @@ export function ProduktCatalogClient({
             продукт кога да приложиш.
           </p>
           <div className="pk-bottom-btns">
-            <a href="/#handbooks" className="pk-bottom-btn-primary">🎁 Вземи безплатния наръчник</a>
-            <a href="/" className="pk-bottom-btn-ghost">← Назад към началото</a>
+            <Link href="/#handbooks" prefetch={false} className="pk-bottom-btn-primary">🎁 Вземи безплатния наръчник</Link>
+            <Link href="/" prefetch={false} className="pk-bottom-btn-ghost">← Назад към началото</Link>
           </div>
         </div>
 

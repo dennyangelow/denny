@@ -1,4 +1,12 @@
-// ФАЙЛ: app/api/leads/route.ts — v23
+// ФАЙЛ: app/api/leads/route.ts — v24
+//
+// ПОПРАВКИ v24 (спрямо v23):
+//   ✅ Отписан човек (subscribed=false) вече НЕ се връща автоматично в абонатите
+//      при ново изтегляне на наръчник — запазва се отписването, нови имейли
+//      (welcome/automation) не му се пращат, но получава PDF линка на екрана.
+//   ✅ email трябва да е string (преди обект/число в JSON чупеше .includes → 500).
+//   ✅ naruchnik_slug се валидира (a-z, 0-9, тире); utm_* и source се режат.
+//   ✅ 500 отговорът не връща вътрешното съобщение на грешката.
 //
 // ПОПРАВКИ v23 (спрямо v22):
 //   ✅ Когато заявката носи naruchnik_slug, отговорът вече включва
@@ -34,7 +42,7 @@ export async function POST(req: NextRequest) {
     const body = await req.json()
     const { email, name, phone, source, utm_source, utm_campaign, utm_medium, naruchnik_slug } = body
 
-    if (!email || !email.includes('@') || email.length > 255) {
+    if (typeof email !== 'string' || !email.includes('@') || email.length > 255) {
       return NextResponse.json({ error: 'Невалиден имейл', field: 'email' }, { status: 400 })
     }
 
@@ -64,7 +72,11 @@ export async function POST(req: NextRequest) {
       )
     }
 
-    const slug       = naruchnik_slug || 'super-domati'
+    const slug       = typeof naruchnik_slug === 'string' && /^[a-z0-9][a-z0-9-]{0,79}$/.test(naruchnik_slug)
+      ? naruchnik_slug
+      : 'super-domati'
+    const clip       = (v: unknown, max: number) =>
+      typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null
     const now        = new Date().toISOString()
     const cleanEmail = email.toLowerCase().trim()
     const cleanName  = name?.trim()  || null
@@ -82,34 +94,41 @@ export async function POST(req: NextRequest) {
 
     const { data: existingLead } = await supabaseAdmin
       .from('leads')
-      .select('id, name, phone')
+      .select('id, name, phone, subscribed')
       .eq('email', cleanEmail)
-      .single()
+      .maybeSingle()
+
+    // v24: ако човекът се е отписал, пазим решението му
+    const wasUnsubscribed = existingLead?.subscribed === false
 
     const upsertName  = cleanName  || existingLead?.name  || null
     const upsertPhone = cleanPhone || existingLead?.phone || null
 
-    const { data: lead, error } = await supabaseAdmin
-      .from('leads')
-      .upsert(
-        {
-          email:              cleanEmail,
-          name:               upsertName,
-          phone:              upsertPhone,
-          source:             source || 'naruchnik',
-          naruchnik_slug:     slug,
-          utm_source:         utm_source   || null,
-          utm_medium:         utm_medium   || null,
-          utm_campaign:       utm_campaign || null,
-          downloaded_at:      now,
-          subscribed:         true,
-          last_email_sent_at: now,
-          updated_at:         now,
-        },
-        { onConflict: 'email', ignoreDuplicates: false }
-      )
-      .select()
-      .single()
+    const leadRow: Record<string, unknown> = {
+      email:              cleanEmail,
+      name:               upsertName,
+      phone:              upsertPhone,
+      source:             clip(source, 60) || 'naruchnik',
+      naruchnik_slug:     slug,
+      utm_source:         clip(utm_source, 100),
+      utm_medium:         clip(utm_medium, 100),
+      utm_campaign:       clip(utm_campaign, 100),
+      downloaded_at:      now,
+      subscribed:         !wasUnsubscribed,
+      ...(wasUnsubscribed ? {} : { last_email_sent_at: now }),
+      updated_at:         now,
+    }
+    // GDPR: записваме кога и откъде е дадено съгласието (формите показват уведомление)
+    const consentRow = body.consent === true ? { consent_at: now, consent_source: clip(source, 60) || 'naruchnik' } : {}
+
+    const doUpsert = (row: Record<string, unknown>) =>
+      supabaseAdmin.from('leads').upsert(row, { onConflict: 'email', ignoreDuplicates: false }).select().single()
+
+    let { data: lead, error } = await doUpsert({ ...leadRow, ...consentRow })
+    // Ако миграцията още не е пусната (липсват колоните) — пробваме без тях
+    if (error && error.code === '42703' && Object.keys(consentRow).length) {
+      ;({ data: lead, error } = await doUpsert(leadRow))
+    }
 
     if (error && error.code !== '23505') throw error
 
@@ -119,7 +138,7 @@ export async function POST(req: NextRequest) {
         .throwOnError()
     }
 
-    if (emailSendingEnabled && lead) {
+    if (emailSendingEnabled && lead && !wasUnsubscribed) {
       // ✅ enrollAndRunFirstStep проверява дали има АКТИВЕН workflow за
       //    'naruchnik_download' — ако да, записва lead-а и праща стъпка 1
       //    (welcome) веднага синхронно тук, следващите стъпки поема
@@ -176,7 +195,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ success: true, naruchnik })
   } catch (error: any) {
     console.error('[leads] Fatal:', error)
-    return NextResponse.json({ error: error?.message || String(error) }, { status: 500 })
+    return NextResponse.json({ error: 'Грешка при запис. Моля опитай отново.' }, { status: 500 })
   }
 }
 

@@ -1,5 +1,6 @@
 'use client'
-// app/admin/components/ContentTab.tsx — v8
+// app/admin/components/ContentTab.tsx — v9
+// ✅ v9: числовите полета приемат всякакви десетични (step=any) — цени като 14.95 вече не се "счупват" от стрелките.
 // ✅ ПОПРАВКИ v8 (спрямо v7):
 //   - Дублиращ 'how_to_use' (bullets тип) премахнат — остава само howto_editor
 //   - Добавени 'price' + 'price_currency' полета в affiliate CONFIGS
@@ -1390,7 +1391,7 @@ export function ContentTab() {
                             value={editing[f.key] ?? ''}
                             onChange={e => set(f.key, f.type === 'number' ? Number(e.target.value) : e.target.value)}
                             placeholder={f.placeholder}
-                            step={f.type === 'number' ? '0.1' : undefined}
+                            step={f.type === 'number' ? 'any' : undefined}
                             min={f.type === 'number' ? '0' : undefined}
                             max={f.key === 'rating' ? '5' : undefined}
                             style={{ ...inp, ...(f.key === 'slug' ? { fontFamily: 'monospace', letterSpacing: '0.02em' } : {}) }}

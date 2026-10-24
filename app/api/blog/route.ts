@@ -1,4 +1,8 @@
-// app/api/blog/route.ts — v2
+// app/api/blog/route.ts — v3
+// ✅ v3: (1) POST изисква админ и тук (defense-in-depth — не разчита само на middleware);
+//    (2) публичният списък (без ?slug и без includeDrafts) НЕ връща `content` — цялото тяло на
+//    всички статии вече не се тегли от Supabase и не пътува до браузъра (footer-ът тегли 9 поста
+//    само за заглавия). ?slug=… и админ заявките връщат пълния ред както преди.
 // ✅ GET  — публичен (middleware го пропуска, виж isPublicApiRequest)
 //    По подразбиране връща само публикувани, активни постове. ?slug=xxx
 //    връща конкретен пост (публичен, за /blog/[slug]).
@@ -42,9 +46,15 @@ export async function GET(req: NextRequest) {
   const wantsDrafts   = searchParams.get('includeDrafts') === '1'
   const includeDrafts = wantsDrafts && (await isAdminRequest(req))
 
+  // Лек select за публични списъци; пълен ред само за конкретен slug или админ.
+  const LIST_COLUMNS =
+    'id, slug, title, excerpt, cover_image_url, cover_image_alt, category, tags, status, active, ' +
+    'author_name, published_at, updated_at, created_at, reading_time_minutes, sort_order, has_affiliate_links'
+  const needsFull = !!slug || includeDrafts
+
   let query = supabaseAdmin
     .from('blog_posts')
-    .select('*')
+    .select(needsFull ? '*' : LIST_COLUMNS)
     .eq('active', true)
     .order('published_at', { ascending: false })
 
@@ -59,6 +69,9 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  if (!(await isAdminRequest(req))) {
+    return NextResponse.json({ error: 'Неоторизиран достъп' }, { status: 401 })
+  }
   try {
     const body = await req.json()
 

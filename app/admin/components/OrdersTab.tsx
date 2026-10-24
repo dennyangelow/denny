@@ -473,11 +473,6 @@ export function OrdersTab({ orders, onStatusChange, onPaymentChange, initialOrde
 
     for (const order of unsent) {
       try {
-        // Вземаме пълните данни за поръчката
-        const res = await fetch(`/api/orders/${order.id}`)
-        if (!res.ok) { failed++; continue }
-        const fullOrder = await res.json()
-
         // ✅ Новият notify route чете всичко от DB сам — подаваме само force:true
         const notifyRes = await fetch(`/api/orders/${order.id}/notify`, {
           method: 'POST',

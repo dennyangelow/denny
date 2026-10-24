@@ -1,8 +1,10 @@
 'use client'
 // components/client/SpecialSectionButton.tsx
 // Client component за бутона в special_sections — добавя affiliate click tracking
+// ✅ v2: преди кликът НЕ се броеше изобщо, ако липсва partner или slug. Сега partner се извежда от адреса на линка,
+//    липсващ slug → 'special-section', и всичко се записва с източник 'special-section'.
 
-import { trackAffiliateClick } from '@/lib/trackAffiliateClick'
+import { trackAffiliateClick, partnerFromUrl } from '@/lib/trackAffiliateClick'
 
 interface Props {
   href: string
@@ -19,9 +21,8 @@ export function SpecialSectionButton({ href, text, slug, partner }: Props) {
       rel="noopener noreferrer"
       className="ginegar-btn"
       onClick={() => {
-        if (partner && slug) {
-          trackAffiliateClick(partner, slug)
-        }
+        const p = partner || partnerFromUrl(href)
+        if (p) trackAffiliateClick(p, slug || 'special-section', 'special-section')
       }}
     >
       {text}

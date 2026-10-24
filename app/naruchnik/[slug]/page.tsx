@@ -1,4 +1,10 @@
-// app/naruchnik/[slug]/page.tsx — v17
+// app/naruchnik/[slug]/page.tsx — v18
+// ✅ v18: (1) getAllNaruchnici е в React cache() — generateMetadata и страницата теглеха всички
+//    наръчници по два пъти на заявка; (2) title.absolute — root layout има template
+//    '%s | Denny Angelow', а fallback-ът вече завършва с него → двойно в <title>;
+//    (3) към клиента отиват само 8-те footer ключа + готов followersLabel (преди — ВСИЧКИ
+//    настройки в HTML-а); (4) отзиви + рейтинг с една заявка (getReviewsWithAggregate);
+//    (5) offers.priceCurrency 'EUR' (цената е 0, но BGN вече не е валутата на сайта).
 // ✅ ПОПРАВКИ спрямо v16:
 //   - downloadsCount (показания на екрана в NaruchnikClient) вече идва от
 //     getHandbookDownloadCounts() — реално преброяване от `leads`, същата
@@ -23,6 +29,7 @@
 //     САМО ако има реални данни (hasRealRating / downloads > 0) — никога
 //     повече фабрикувани стойности.
 
+import { cache }         from 'react'
 import { Metadata }      from 'next'
 import { notFound }      from 'next/navigation'
 import { supabaseAdmin } from '@/lib/supabase'
@@ -35,7 +42,8 @@ import { buildImageList } from '@/lib/images'
 import { getSettings } from '@/lib/settings'
 import { getHeaderCartConfig } from '@/lib/header-cart'
 // ✅ НОВО — обединената reviews система
-import { getReviews, getAggregateRating, hasRealRating } from '@/lib/reviews'
+import { getReviewsWithAggregate, hasRealRating } from '@/lib/reviews'
+import { pickFooterSettings } from '@/lib/footer-settings'
 // ✅ НОВО — реалният брой изтегляния, преброен от leads (идентично на
 // homepage HomePage() — виж бележката при downloadsCount по-долу). Преди
 // тази страница показваше nar.downloads_count (ръчно, фиктивно число) на
@@ -83,15 +91,31 @@ const BASE_URL    = 'https://dennyangelow.com'
 const AUTHOR_NAME = 'Denny Angelow'
 const FALLBACK_OG = `${BASE_URL}/og-image.jpg`
 
-async function getAllNaruchnici(): Promise<Naruchnik[]> {
+const getAllNaruchnici = cache(async (): Promise<Naruchnik[]> => {
   try {
-    const { data } = await supabaseAdmin
+    const { data, error } = await supabaseAdmin
       .from('naruchnici')
       .select('*')
       .eq('active', true)
       .order('sort_order')
+    if (error) console.error('[naruchnik/page] getAllNaruchnici:', error)
     return (data as Naruchnik[]) || []
-  } catch { return [] }
+  } catch (err) {
+    console.error('[naruchnik/page] getAllNaruchnici:', err)
+    return []
+  }
+})
+
+// Колко последователи да се покажат — взема се от същото settings поле като началната страница
+// (social_proof_items). Ако няма такова — връща '' и клиентът просто НЕ показва числото
+// (преди падаше на твърдо "85K", което не се проверява от нищо).
+function getFollowersLabel(settings: Record<string, unknown> | null | undefined): string {
+  try {
+    const raw = settings?.social_proof_items
+    if (typeof raw !== 'string' || !raw) return ''
+    const items = JSON.parse(raw) as { number?: string; label?: string }[]
+    return items.find(i => i?.label === 'последователи')?.number?.trim() || ''
+  } catch { return '' }
 }
 
 async function getNaruchnik(slug: string): Promise<{ nar: Naruchnik | null; others: Naruchnik[] }> {
@@ -144,7 +168,8 @@ export async function generateMetadata(
     : '2024-01-01T00:00:00Z'
 
   return {
-    title,
+    // ✅ absolute: root layout template би добавил " | Denny Angelow" втори път
+    title: { absolute: title },
     description,
     keywords,
     alternates: {
@@ -198,9 +223,8 @@ export default async function NaruchnikPage({
   ])
   if (!nar) notFound()
 
-  const [realReviews, aggregateRatingData, realDownloadCounts] = await Promise.all([
-    getReviews('handbook', nar.id),
-    getAggregateRating('handbook', nar.id),
+  const [{ reviews: realReviews, aggregate: aggregateRatingData }, realDownloadCounts] = await Promise.all([
+    getReviewsWithAggregate('handbook', nar.id),
     getHandbookDownloadCounts(),
   ])
 
@@ -272,7 +296,7 @@ export default async function NaruchnikPage({
     offers: {
       '@type':       'Offer',
       price:          '0',
-      priceCurrency: 'BGN',
+      priceCurrency: 'EUR',
       availability:  'https://schema.org/InStock',
     },
   }
@@ -383,7 +407,8 @@ export default async function NaruchnikPage({
         reviewsCount={aggregateRatingData.count}
         images={allImages}
         headerCart={headerCart}
-        settings={settings}
+        settings={pickFooterSettings(settings)}
+        followersLabel={getFollowersLabel(settings as unknown as Record<string, unknown>)}
       />
     </>
   )

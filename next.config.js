@@ -1,5 +1,13 @@
 /** @type {import('next').NextConfig} */
-// next.config.js — v7
+// next.config.js — v9
+// ✅ v9: typescript.ignoreBuildErrors махнат — `npx tsc --noEmit` минава чисто, така че билдът
+//    вече спира при реална TypeScript грешка (преди ги криеше).
+// ✅ v8: (1) poweredByHeader:false; (2) security headers за ЦЯЛИЯ сайт — middleware.ts ги слага
+//    само на /admin и /api (matcher), публичните страници не получаваха нито един; (3) images.
+//    minimumCacheTTL = 7 дни (по подразбиране 60 сек → Vercel прегенерира оптимизираните снимки
+//    често и струва повече); (4) experimental.optimizePackageImports за lucide-react/recharts/
+//    date-fns — по-малък клиентски бъндъл. ⚠️ typescript.ignoreBuildErrors остава true — когато
+//    приключим партидите, пусни `npx tsc --noEmit`, оправи грешките и го махни.
 // ✅ v6 → v7: remotePatterns + *.dennyangelow.com (за R2 custom домейн, виж по-долу)
 // ✅ v4 → v5: добавен imageSizes bucket (164px) за да не скача Next/Image
 //    директно на 256px за малките корици на наръчниците (HandbooksPanel).
@@ -8,7 +16,26 @@
 // НЕ трябва да се прави в Next.js код когато си на Vercel
 
 const nextConfig = {
+  poweredByHeader: false,
+  experimental: {
+    optimizePackageImports: ['lucide-react', 'recharts', 'date-fns'],
+  },
+  async headers() {
+    return [
+      {
+        source: '/:path*',
+        headers: [
+          { key: 'X-Content-Type-Options', value: 'nosniff' },
+          { key: 'Referrer-Policy',        value: 'strict-origin-when-cross-origin' },
+          { key: 'X-Frame-Options',        value: 'SAMEORIGIN' },
+          { key: 'Permissions-Policy',     value: 'camera=(), microphone=(), geolocation=()' },
+          { key: 'Strict-Transport-Security', value: 'max-age=31536000' },
+        ],
+      },
+    ]
+  },
   images: {
+    minimumCacheTTL: 60 * 60 * 24 * 7,
     imageSizes: [16, 32, 48, 64, 96, 128, 164, 256, 384],
     // ✅ v6: deviceSizes вече е ЯВНО зададен (преди липсваше → Next ползваше
     //    default-а [640,750,828,1080,1200,1920,2048,3840]). Дупката между
@@ -33,7 +60,6 @@ const nextConfig = {
   env: {
     NEXT_PUBLIC_SITE_URL: process.env.NEXT_PUBLIC_SITE_URL || 'https://dennyangelow.com',
   },
-  typescript: { ignoreBuildErrors: true },
   eslint:     { ignoreDuringBuilds: true },
 
   // ❌ ПРЕМАХНАТО (v6): experimental.optimizeCss / critters.

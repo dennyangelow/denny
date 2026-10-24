@@ -1,97 +1,94 @@
 'use client'
-// components/client/DeferredCartSystem.tsx — v2
-// ✅ ФИКС v2 (спрямо v1): v1 буферираше САМО 'cart:add' — но header-ът на
-// сайта хвърля 'cart:open' при клик на бутона "Количка" (виж CartSystem.tsx,
-// слуша за 'cart:open'/'cart:sync'/'cart:add'). Резултат: клик на "Количка"
-// в първите ~3с след зареждане (преди requestIdleCallback/timeout mount-а)
-// не правеше нищо — бутонът изглеждаше развален. Сега:
-//   1. Буферират се ВСИЧКИ три типа събития, не само 'cart:add'.
-//   2. 'cart:open' е изричен "покажи МИ ГО СЕГА" на потребителя — вместо
-//      да чака idle/timeout прозореца, принуждава незабавен mount.
-//
-// ✅ ФИКС (PageSpeed "Minimize main-thread work" 5.3s / LCP element render
-// delay 1,770ms): CartSystem (2574 реда) е dynamic(ssr:false), но Next.js
-// пак го СВАЛЯ И МОНТИРА веднага след hydration — ssr:false спира само
-// server рендъра, не отлага client mount-а. Drawer-ът реално не е видим,
-// докато потребителят не кликне "Количка"/"Добави в количка", затова
-// няма причина 2500-те реда pricing/offer логика да се изпълняват в
-// същия critical-path прозорец, в който браузърът се опитва да нарисува
-// .urgency-bar-а.
-//
-// Решение: монтираме истинския CartSystem едва след requestIdleCallback (браузърът
-// вече е свободен от критична работа) — с timeout fallback за браузъри
-// без requestIdleCallback (Safari) и за случай, в който main thread-ът
-// никога не "освобождава" (максимум 3s чакане), ОСВЕН ако потребителят сам
-// не поиска количката по-рано (виж 'cart:open' по-долу).
-//
-// ⚠️ Cart событията, хвърлени ПРЕДИ CartSystem реално да се е монтирал, не
-// се губят: буферираме ги тук и ги preplay-ваме към истинския CartSystem
-// веднага след mount-а.
+// components/client/DeferredCartSystem.tsx — v3
+// ✅ v3: премахнат next/dynamic. Зареждаме CartSystem със собствен import() — така знаем
+//    ТОЧНО кога е готов и преиграваме буферираните събития (cart:add / cart:open / cart:sync)
+//    в effect СЛЕД като истинската количка е монтирана и е закачила listener-ите си.
+//    (v2 ги пускаше в microtask, преди React да е commit-нал CartSystem → събитията се губеха.)
+// ✅ Двоен клик на "Количка" преди зареждане вече не отваря и затваря drawer-а:
+//    cart:open се буферира най-много веднъж (CartSystem го третира като toggle).
+// ✅ Зареждането е отложено до idle (макс. 3s) или до първо cart:open.
 
-import { useEffect, useState, useRef } from 'react'
-import dynamic from 'next/dynamic'
+import { useEffect, useRef, useState } from 'react'
+import type { ComponentProps, ComponentType } from 'react'
+import type { CartSystem as CartSystemType } from '@/components/client/CartSystem'
 
-const RealCartSystem = dynamic(
-  () => import('@/components/client/CartSystem').then(m => m.CartSystem),
-  { ssr: false, loading: () => null }
-)
+type CartProps = ComponentProps<typeof CartSystemType>
 
 const IDLE_TIMEOUT_MS = 3000
-
-// ✅ ФИКС v2: трите събития, за които CartSystem реално слуша — не само 'cart:add'.
 const BUFFERED_EVENTS = ['cart:add', 'cart:open', 'cart:sync'] as const
 
-export function DeferredCartSystem(props: React.ComponentProps<typeof RealCartSystem>) {
-  const [ready, setReady] = useState(false)
-  const bufferedEvents = useRef<CustomEvent[]>([])
+export function DeferredCartSystem(props: CartProps) {
+  const [Cart, setCart] = useState<ComponentType<CartProps> | null>(null)
+  const buffered = useRef<{ type: string; detail: unknown }[]>([])
+  const loading = useRef(false)
+  const bufferFn = useRef<((e: Event) => void) | null>(null)
 
+  // 1) Буфериране + отложено зареждане
   useEffect(() => {
-    let mounted = false
+    let cancelled = false
 
-    const mount = () => {
-      if (mounted) return
-      mounted = true
-      BUFFERED_EVENTS.forEach(type => window.removeEventListener(type, buffer))
-      setReady(true)
-      // Preplay-ваме буферираните събития СЛЕД mount (следващ microtask —
-      // истинският CartSystem вече трябва да е закачил своя listener).
-      if (bufferedEvents.current.length > 0) {
-        queueMicrotask(() => {
-          bufferedEvents.current.forEach(e => window.dispatchEvent(e))
-          bufferedEvents.current = []
-        })
-      }
+    const load = () => {
+      if (loading.current) return
+      loading.current = true
+      import('@/components/client/CartSystem')
+        .then(m => { if (!cancelled) setCart(() => m.CartSystem as ComponentType<CartProps>) })
+        .catch(() => { loading.current = false })
     }
 
-    // Буферираме докато истинският CartSystem не се е закачил — без това,
-    // клик в първите ~секунди преди idle mount-а би бил изгубен. 'cart:open'
-    // (бутона "Количка" в header-а) е изрично "покажи МИ ГО СЕГА" — вместо
-    // да чака idle/timeout, принуждава незабавен mount.
     const buffer = (e: Event) => {
-      bufferedEvents.current.push(e as CustomEvent)
-      if (e.type === 'cart:open' && !mounted) mount()
+      if (e.type === 'cart:open') {
+        // toggle събитие — пазим най-много един
+        if (!buffered.current.some(b => b.type === 'cart:open')) {
+          buffered.current.push({ type: e.type, detail: undefined })
+        }
+        load() // потребителят иска количката СЕГА
+        return
+      }
+      if (e.type === 'cart:sync') {
+        if (!buffered.current.some(b => b.type === 'cart:sync')) {
+          buffered.current.push({ type: e.type, detail: undefined })
+        }
+        return
+      }
+      buffered.current.push({ type: e.type, detail: (e as CustomEvent).detail })
+      // добавяне на артикул → количката трябва да се зареди
+      load()
     }
-    BUFFERED_EVENTS.forEach(type => window.addEventListener(type, buffer))
+    bufferFn.current = buffer
+    BUFFERED_EVENTS.forEach(t => window.addEventListener(t, buffer))
 
-    const ric: typeof window.requestIdleCallback | undefined =
-      typeof window !== 'undefined' ? (window as any).requestIdleCallback : undefined
-
+    const w = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number
+      cancelIdleCallback?: (id: number) => void
+    }
+    const timeoutId = window.setTimeout(load, IDLE_TIMEOUT_MS)
     let idleId: number | undefined
-    const timeoutId = window.setTimeout(mount, IDLE_TIMEOUT_MS)
-
-    if (ric) {
-      idleId = ric(() => { window.clearTimeout(timeoutId); mount() }, { timeout: IDLE_TIMEOUT_MS })
-    } else {
-      // Safari няма requestIdleCallback — timeout-ът по-горе е единственият път.
+    if (w.requestIdleCallback) {
+      idleId = w.requestIdleCallback(() => { window.clearTimeout(timeoutId); load() }, { timeout: IDLE_TIMEOUT_MS })
     }
 
     return () => {
-      BUFFERED_EVENTS.forEach(type => window.removeEventListener(type, buffer))
+      cancelled = true
+      BUFFERED_EVENTS.forEach(t => window.removeEventListener(t, buffer))
+      bufferFn.current = null
       window.clearTimeout(timeoutId)
-      if (ric && idleId !== undefined) (window as any).cancelIdleCallback?.(idleId)
+      if (idleId !== undefined) w.cancelIdleCallback?.(idleId)
     }
   }, [])
 
-  if (!ready) return null
-  return <RealCartSystem {...props} />
+  // 2) Щом Cart е монтиран (effects на детето вече са се изпълнили) — преиграваме буфера.
+  useEffect(() => {
+    if (!Cart) return
+    // спираме буферирането — от тук нататък истинската количка слуша директно
+    const fn = bufferFn.current
+    if (fn) BUFFERED_EVENTS.forEach(t => window.removeEventListener(t, fn))
+    const list = buffered.current
+    buffered.current = []
+    list.forEach(ev => {
+      window.dispatchEvent(new CustomEvent(ev.type, { detail: ev.detail }))
+    })
+  }, [Cart])
+
+  if (!Cart) return null
+  return <Cart {...props} />
 }

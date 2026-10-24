@@ -69,7 +69,7 @@ const SECTIONS = [
       { key: 'seo_title',       label: 'Meta Title (50–70 символа)', type: 'text',     placeholder: 'Denny Angelow — Домати, Краставици, Торове и Агро Наръчници', hint: 'Показва се в Google като заглавие на резултата. Оптимално: 55–60 символа.' },
       { key: 'og_title',        label: 'OG Title (Facebook / Viber / WhatsApp)', type: 'text', placeholder: 'Denny Angelow — Безплатни Наръчници за Домати и Краставици', hint: 'Заглавие при споделяне в социалните мрежи.' },
       { key: 'og_image',        label: 'OG Image URL (1200×630px)', type: 'text', placeholder: '/og-image.jpg', hint: 'Снимка при споделяне. Може да е /og-image.jpg (от public/) или пълен https:// линк.' },
-      { key: 'og_image_alt',    label: 'OG Image Alt текст', type: 'text', placeholder: 'Denny Angelow — Агро Наръчници за Домати и Краstavici', hint: 'Описание на снимката за достъпност и SEO.' },
+      { key: 'og_image_alt',    label: 'OG Image Alt текст', type: 'text', placeholder: 'Denny Angelow — Агро Наръчници за Домати и краставици', hint: 'Описание на снимката за достъпност и SEO.' },
       { key: 'twitter_title',       label: 'Twitter / X Title',       type: 'text',     placeholder: 'Denny Angelow — Безплатни Агро Наръчници', hint: 'Заглавие при споделяне в Twitter/X.' },
       { key: 'twitter_creator',     label: 'Twitter / X Handle',      type: 'text',     placeholder: '@dennyangelow', hint: 'Твоят Twitter handle с @.' },
       { key: 'google_site_verification', label: 'Google Search Console Verification', type: 'text', placeholder: 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx', hint: 'Кода от Google Search Console → Settings → Ownership verification → HTML tag. Само стойността на content="...".' },
@@ -87,6 +87,9 @@ const SECTIONS = [
       { key: 'site_email',      label: 'Email за клиенти',           type: 'email', placeholder: 'support@dennyangelow.com' },
       { key: 'admin_email',     label: 'Admin email (нови поръчки)', type: 'email', placeholder: 'denny@dennyangelow.com' },
       { key: 'whatsapp_number', label: 'WhatsApp (само цифри)',      type: 'text',  placeholder: '359876238623', hint: 'Без +, без интервали — само цифри' },
+      { key: 'company_name',    label: 'Фирма / име на администратор', type: 'text', placeholder: 'Име на фирмата', hint: 'Показва се в Политиката за поверителност (/poveritelnost)' },
+      { key: 'company_eik',     label: 'ЕИК',                        type: 'text',  placeholder: '123456789' },
+      { key: 'company_address', label: 'Адрес на фирмата',           type: 'text',  placeholder: 'гр. ..., ул. ...' },
     ],
   },
   {
@@ -110,7 +113,7 @@ const SECTIONS = [
     id: 'social', group: 'Маркетинг', label: '📊 Броячи и доверие (Social Proof)',
     description: 'Числата и trust иконките в Hero секцията — НЕ линкове към социални мрежи (виж по-долу)',
     keys: [
-      { key: 'social_proof_items', label: 'Броячи в Hero (JSON)', type: 'textarea', placeholder: '[{"number":"6 000+","label":"изтеглени"},{"number":"85K","label":"последователи"}]', hint: 'JSON масив с number и label' },
+      { key: 'social_proof_items', label: 'Броячи в Hero (JSON)', type: 'textarea', placeholder: '[{"number":"{count}+","label":"изтеглени"},{"number":"85K","label":"последователи"}]', hint: 'JSON масив с number и label' },
       { key: 'trust_strip_items',  label: 'Trust strip (JSON)',   type: 'textarea', placeholder: '[{"icon":"🌱","text":"Органични продукти"}]',                                         hint: 'JSON масив с icon и text' },
     ],
   },

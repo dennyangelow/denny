@@ -1,5 +1,8 @@
 'use client'
-// app/admin/components/LeadsTab.tsx — v13
+// app/admin/components/LeadsTab.tsx — v14
+// ✅ v14: (1) броят в broadcast прозореца за таг се смята по тага, а не по текущите
+//    филтри/търсене (преди показваше грешно число); (2) прозорецът не може да се
+//    затвори, докато тече изпращането.
 // ПОПРАВКИ v13 (спрямо v12) — Фаза 1, тагове от админ панела:
 //   1. Тагове вече се РЕДАКТИРАТ директно от разширения ред (добавяне с
 //      Enter, премахване с ✕) — преди таговете можеха само да СЕ
@@ -84,6 +87,7 @@ export function LeadsTab({ leads, onSyncStateChange }: Props) {
   const [bSubject,      setBSubject]      = useState('')
   const [bBody,         setBBody]         = useState('')
   const [bSending,      setBSending]      = useState(false)
+  const [bProgress,     setBProgress]     = useState('')
   const [isMobile,      setIsMobile]      = useState(false)
   // ✅ v13 — оптимистичен overlay за tag редакции (виж getTags/addTag/removeTag долу)
   const [tagOverrides,  setTagOverrides]  = useState<Record<string, string[]>>({})
@@ -219,15 +223,25 @@ export function LeadsTab({ leads, onSyncStateChange }: Props) {
 
   const sendBroadcast = useCallback(async () => {
     if (!bSubject.trim()||!bBody.trim()) { toast.error('Попълни темата и съдържанието'); return }
+    if (!confirm(`Да изпратя ли този имейл до ВСИЧКИ абонати${selectedTag ? ` с таг „${selectedTag}“` : ''}? Действието не може да се отмени.`)) return
     setBSending(true)
+    let offset = 0, sentTotal = 0
     try {
-      const res  = await fetch('/api/leads/broadcast',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({subject:bSubject,body:bBody,tags:selectedTag?[selectedTag]:undefined})})
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.error)
-      toast.success(`✓ Изпратено до ${data.sent} абоната`)
+      // Изпращане на порции — всяка заявка е кратка, цикълът върви до края
+      for (;;) {
+        setBProgress(offset > 0 ? `${offset}…` : '')
+        const res  = await fetch('/api/leads/broadcast',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({subject:bSubject,body:bBody,tags:selectedTag?[selectedTag]:undefined,offset})})
+        const data = await res.json()
+        if (!res.ok) throw new Error(`${data.error || 'Грешка'}${sentTotal ? ` (вече изпратени: ${sentTotal})` : ''}`)
+        sentTotal += data.sent || 0
+        setBProgress(`${sentTotal} / ${data.total}`)
+        if (data.nextOffset == null) break
+        offset = data.nextOffset
+      }
+      toast.success(`✓ Изпратено до ${sentTotal} абоната`)
       setBroadcastOpen(false); setBSubject(''); setBBody('')
     } catch(e:any) { toast.error(e.message) }
-    finally { setBSending(false) }
+    finally { setBSending(false); setBProgress('') }
   }, [bSubject, bBody, selectedTag])
 
   const handleUnsubscribe = useCallback(async (id: string, email: string) => {
@@ -610,10 +624,10 @@ export function LeadsTab({ leads, onSyncStateChange }: Props) {
           <div style={{ background:'#fff', borderRadius:20, padding:28, width:'100%', maxWidth:560, boxShadow:'0 24px 60px rgba(0,0,0,.3)' }}>
             <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:20 }}>
               <h2 style={{ fontSize:18, fontWeight:900, margin:0, letterSpacing:'-.02em' }}>✉️ Broadcast имейл</h2>
-              <button onClick={()=>setBroadcastOpen(false)} style={{ background:'#f5f5f5', border:'none', borderRadius:8, padding:'6px 10px', cursor:'pointer', fontSize:14 }}>✕</button>
+              <button onClick={()=>{ if (!bSending) setBroadcastOpen(false) }} style={{ background:'#f5f5f5', border:'none', borderRadius:8, padding:'6px 10px', cursor:'pointer', fontSize:14 }}>✕</button>
             </div>
             <div style={{ background:'#fef3c7', border:'1px solid #fde68a', borderRadius:10, padding:'10px 14px', marginBottom:16, fontSize:13, color:'#92400e' }}>
-              ⚠️ До <strong>{selectedTag?filtered.filter(l=>l.subscribed).length:subscribed.length}</strong> активни абоната.
+              ⚠️ До <strong>{selectedTag?subscribed.filter(l=>getTags(l).includes(selectedTag)).length:subscribed.length}</strong> активни абоната.
               {selectedTag&&` (таг: ${selectedTag})`} Използвай <code>{'{{name}}'}</code> за персонализация.
             </div>
             <label style={{ fontSize:12, fontWeight:700, color:'#374151', display:'block', marginBottom:4 }}>Тема</label>
@@ -625,10 +639,10 @@ export function LeadsTab({ leads, onSyncStateChange }: Props) {
               style={{ width:'100%', padding:'10px 14px', border:'1.5px solid #e5e7eb', borderRadius:9, fontFamily:'monospace', fontSize:13, outline:'none', resize:'vertical', boxSizing:'border-box' as const, marginBottom:16 }}
               onFocus={e=>e.target.style.borderColor='#2d6a4f'} onBlur={e=>e.target.style.borderColor='#e5e7eb'} />
             <div style={{ display:'flex', gap:10, justifyContent:'flex-end' }}>
-              <button onClick={()=>setBroadcastOpen(false)} style={{padding:'10px 20px',border:'1px solid var(--border)',borderRadius:10,background:'#fff',cursor:'pointer',fontFamily:'inherit',fontSize:14}}>Отказ</button>
+              <button onClick={()=>{ if (!bSending) setBroadcastOpen(false) }} style={{padding:'10px 20px',border:'1px solid var(--border)',borderRadius:10,background:'#fff',cursor:'pointer',fontFamily:'inherit',fontSize:14}}>Отказ</button>
               <button onClick={sendBroadcast} disabled={bSending}
                 style={{padding:'10px 24px',background:'#1b4332',color:'#fff',border:'none',borderRadius:10,cursor:'pointer',fontFamily:'inherit',fontSize:14,fontWeight:700,opacity:bSending?.6:1}}>
-                {bSending?'⏳ Изпраща...':'✉️ Изпрати'}
+                {bSending?`⏳ Изпраща... ${bProgress}`:'✉️ Изпрати'}
               </button>
             </div>
           </div>

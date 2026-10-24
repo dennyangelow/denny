@@ -1150,8 +1150,6 @@ export default async function HomePage() {
 
       {/* ══ HERO ═══════════════════════════════════════════════════════════════ */}
       <section className="hero">
-        <div className="hero-leaf hero-leaf--tl" />
-        <div className="hero-leaf hero-leaf--br" />
         <div className="hero-grain" />
 
         <div className="hero-inner">

@@ -1,4 +1,7 @@
-// lib/blog.ts — v6
+// lib/blog.ts — v7
+// ✅ v7: САМО ДОБАВКА — formatBlogDate() (винаги Europe/Sofia). Сървърът (UTC) и браузърът
+//    (Europe/Sofia) форматираха датата различно около полунощ → hydration mismatch.
+//    Всички съществуващи exports са непроменени.
 // ✅ ПРОМЯНА спрямо v4:
 //   1) НОВ 'handbook_embed' block type — контекстуално вграждане на
 //      безплатен наръчник по средата на статия (огледало на
@@ -164,6 +167,14 @@ export function categoryLabel(category?: string, categories: BlogCategory[] = DE
 export function categoryEmoji(category?: string, categories: BlogCategory[] = DEFAULT_BLOG_CATEGORIES): string {
   if (!category) return '📗'
   return categories.find(c => c.slug === category)?.emoji || '📗'
+}
+
+// ✅ v7 — единно форматиране на дата за блога (детерминирано сървър/клиент).
+export function formatBlogDate(iso?: string | null): string {
+  if (!iso) return ''
+  const d = new Date(iso)
+  if (isNaN(d.getTime())) return ''
+  return d.toLocaleDateString('bg-BG', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/Sofia' })
 }
 
 export function estimateReadingTime(content: BlogBlock[]): number {

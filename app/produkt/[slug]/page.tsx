@@ -1,12 +1,18 @@
-// app/produkt/[slug]/page.tsx — v9
+// app/produkt/[slug]/page.tsx — v10
+// ✅ v10: (1) getAllAffiliateProducts е в React cache() — преди го викаха и generateMetadata, и
+//    страницата, и всеки теглеше ЦЕЛИЯ каталог с select('*'); сега е една заявка на заявка;
+//    (2) на клиента отива само нужното за footer-а от settings (преди — ВСИЧКИ настройки в HTML-а);
+//    (3) JSON-LD escape ('<' → \u003c).
 // ✅ ПОПРАВКИ спрямо v8:
 //   - НОВО: getSettings() + getHeaderCartConfig('produkt') — количката в
 //     менюто на тази страница вече се управлява от админ панела
 //     (SettingsTab → "🛒 Количка по страници"), вместо да е хардкодната
 //     изключена. Подадено надолу като headerCart prop.
 
+import { cache }              from 'react'
 import { Metadata }           from 'next'
 import { notFound }           from 'next/navigation'
+import { jsonLd } from '@/lib/jsonld'
 import { supabaseAdmin }      from '@/lib/supabase'
 import AffiliateProduktClient from './AffiliateProduktClient'
 import type { AffiliateProduct } from '@/lib/affiliate'
@@ -15,12 +21,25 @@ import type { AffiliateProduct } from '@/lib/affiliate'
 import { parseHowToUse, getAllImages } from '@/lib/affiliate'
 // ✅ НОВО — обединената reviews система (заменя product.reviews[] и
 // product.rating/review_count като основен източник)
-import { getReviews, getAggregateRating } from '@/lib/reviews'
+import { getReviewsWithAggregate } from '@/lib/reviews'
 // ✅ НОВО
 import { getSettings } from '@/lib/settings'
 import { getHeaderCartConfig } from '@/lib/header-cart'
 
 export const revalidate = 300
+
+
+// ✅ v10: само полетата, които SiteFooter реално ползва — не пращаме целия settings обект на клиента.
+const FOOTER_KEYS = [
+  'footer_about_text', 'site_email', 'site_phone', 'whatsapp_number',
+  'social_facebook_url', 'social_instagram_url', 'social_youtube_url', 'social_tiktok_url',
+] as const
+function pickFooterSettings(all: Record<string, string> | null | undefined): Record<string, string> {
+  const out: Record<string, string> = {}
+  if (!all) return out
+  for (const k of FOOTER_KEYS) if (typeof all[k] === 'string') out[k] = all[k]
+  return out
+}
 
 const BASE_URL    = 'https://dennyangelow.com'
 const AUTHOR_NAME = 'Denny Angelow'
@@ -58,7 +77,7 @@ async function getRelatedArticles(slug: string): Promise<BlogArticleRef[]> {
   }
 }
 
-async function getAllAffiliateProducts(): Promise<AffiliateProduct[]> {
+const getAllAffiliateProducts = cache(async (): Promise<AffiliateProduct[]> => {
   try {
     const { data, error } = await supabaseAdmin
       .from('affiliate_products')
@@ -71,7 +90,7 @@ async function getAllAffiliateProducts(): Promise<AffiliateProduct[]> {
     console.error('[produkt/page] getAllAffiliateProducts:', err)
     return []
   }
-}
+})
 
 async function getProduct(slug: string): Promise<{
   product: AffiliateProduct | null
@@ -202,10 +221,7 @@ export default async function ProduktPage({
   const headerCart = getHeaderCartConfig(settings, 'produkt')
 
   // ✅ НОВО — реални отзиви от обединената reviews таблица за ТОЗИ продукт
-  const [newReviews, aggregateRatingData] = await Promise.all([
-    getReviews('affiliate_product', product.id),
-    getAggregateRating('affiliate_product', product.id),
-  ])
+  const { reviews: newReviews, aggregate: aggregateRatingData } = await getReviewsWithAggregate('affiliate_product', product.id)
 
   // ✅ ФИКС (по решение): само новата reviews таблица е източник на истина
   // за рейтинг вече — БЕЗ fallback към старите product.rating/review_count
@@ -398,20 +414,20 @@ export default async function ProduktPage({
     <>
       {productSchema && (
         <script type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(productSchema) }} />
+          dangerouslySetInnerHTML={{ __html: jsonLd(productSchema) }} />
       )}
       <script type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(articleSchema) }} />
+        dangerouslySetInnerHTML={{ __html: jsonLd(articleSchema) }} />
       {faqSchema && (
         <script type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(faqSchema) }} />
+          dangerouslySetInnerHTML={{ __html: jsonLd(faqSchema) }} />
       )}
       {howToSchema && (
         <script type="application/ld+json"
-          dangerouslySetInnerHTML={{ __html: JSON.stringify(howToSchema) }} />
+          dangerouslySetInnerHTML={{ __html: jsonLd(howToSchema) }} />
       )}
       <script type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbSchema) }} />
+        dangerouslySetInnerHTML={{ __html: jsonLd(breadcrumbSchema) }} />
 
       <AffiliateProduktClient
         product={product}
@@ -421,7 +437,7 @@ export default async function ProduktPage({
         showRating={showRating}
         images={allImages}
         headerCart={headerCart}
-        settings={settings}
+        settings={pickFooterSettings(settings as unknown as Record<string, string>)}
         relatedArticles={relatedArticles}
         reviews={newReviews}
       />

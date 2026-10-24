@@ -1,4 +1,13 @@
-// app/blog/[slug]/page.tsx — v6
+// app/blog/[slug]/page.tsx — v7
+// ✅ v7 (спрямо v6):
+//   1) React cache() върху getCategoryBySlug/getPost — generateMetadata и страницата споделят
+//      ЕДНА заявка към Supabase (преди всяка се изпълняваше по 2 пъти).
+//   2) <title>: title.absolute — root layout има template '%s | Denny Angelow', а заглавията тук
+//      вече съдържаха "| Denny Angelow" → в раздела на браузъра излизаше двойно.
+//   3) JSON-LD се escape-ва ('<' → \u003c) — заглавие/текст с "</script>" не чупи страницата.
+//   4) Свързаните статии се теглят с лек select (без цялото съдържание).
+//   5) post.content се нормализира до масив (NULL в базата не гърми .filter()).
+//   6) Грешка при заявката за пост ≠ 404: реална грешка се логва, липсващ ред → notFound().
 // ✅ ПРОМЯНА спрямо v5:
 //   1) НОВО resolveHandbookEmbeds() — огледало на resolveProductEmbeds(),
 //      тегли редовете от naruchnici таблицата за всеки 'handbook_embed'
@@ -11,14 +20,18 @@
 //      created_at — ако в бъдеще има повече от 1 наръчник за категория.
 //   (останалата част от v5 — категорийната pillar логика и т.н. — непроменена)
 
+import { cache } from 'react'
 import { Metadata } from 'next'
 import { notFound } from 'next/navigation'
 import { supabaseAdmin } from '@/lib/supabase'
+import { jsonLd } from '@/lib/jsonld'
 import BlogPostBody from './BlogPostBody'
 import BlogCategoryHub from './BlogCategoryHub'
 import type { BlogPost, BlogProductEmbedBlock, BlogHandbookEmbedBlock, BlogCategory, BlogListPost } from '@/lib/blog'
 import { deriveExcerpt, getAllPostImages, DEFAULT_BLOG_CATEGORIES } from '@/lib/blog'
 import { richTextToPlain } from '@/lib/blogRichText'
+
+// ✅ v7: безопасен JSON-LD — '<' се escape-ва, за да не може низ да затвори <script>.
 import type { ResolvedHandbook } from '@/components/blog/BlogHandbookEmbed'
 
 export const revalidate = 300
@@ -39,7 +52,7 @@ export interface ResolvedEmbedProduct {
   partner?:    string
 }
 
-async function getCategoryBySlug(slug: string): Promise<BlogCategory | null> {
+const getCategoryBySlug = cache(async (slug: string): Promise<BlogCategory | null> => {
   try {
     const { data, error } = await supabaseAdmin
       .from('blog_categories')
@@ -53,7 +66,7 @@ async function getCategoryBySlug(slug: string): Promise<BlogCategory | null> {
     console.error('[blog/[slug]/page] getCategoryBySlug:', err)
     return null
   }
-}
+})
 
 async function getCategoryPosts(categorySlug: string): Promise<BlogListPost[]> {
   try {
@@ -72,7 +85,7 @@ async function getCategoryPosts(categorySlug: string): Promise<BlogListPost[]> {
   }
 }
 
-async function getPost(slug: string): Promise<BlogPost | null> {
+const getPost = cache(async (slug: string): Promise<BlogPost | null> => {
   try {
     const { data, error } = await supabaseAdmin
       .from('blog_posts')
@@ -81,19 +94,23 @@ async function getPost(slug: string): Promise<BlogPost | null> {
       .eq('active', true)
       .eq('status', 'published')
       .single()
-    if (error) return null
-    return data
+    if (error) {
+      if (error.code !== 'PGRST116') console.error('[blog/[slug]/page] getPost:', error)
+      return null
+    }
+    if (!data) return null
+    return { ...data, content: Array.isArray(data.content) ? data.content : [] } as BlogPost
   } catch (err) {
     console.error('[blog/[slug]/page] getPost:', err)
     return null
   }
-}
+})
 
-async function getRelatedPosts(post: BlogPost): Promise<BlogPost[]> {
+async function getRelatedPosts(post: BlogPost): Promise<BlogListPost[]> {
   try {
     const { data } = await supabaseAdmin
       .from('blog_posts')
-      .select('*')
+      .select('id, slug, title, excerpt, cover_image_url, cover_image_alt, category, published_at, updated_at, reading_time_minutes')
       .eq('active', true)
       .eq('status', 'published')
       .eq('category', post.category || '')
@@ -255,7 +272,7 @@ export async function generateMetadata(
     const description = category.intro_text || `Статии за ${category.label} от Denny Angelow.`
     const canonicalUrl = `${BASE_URL}/blog/${category.slug}`
     return {
-      title,
+      title: { absolute: title },
       description,
       alternates: { canonical: canonicalUrl },
       openGraph: {
@@ -277,7 +294,7 @@ export async function generateMetadata(
   const ogImage       = images[0]?.url || FALLBACK_OG
 
   return {
-    title,
+    title: { absolute: title },
     description,
     keywords: [post.title, ...(post.tags || []), 'Denny Angelow', 'агро съвети'].filter(Boolean) as string[],
     alternates: { canonical: canonicalUrl, languages: { 'bg-BG': canonicalUrl } },
@@ -327,8 +344,8 @@ export default async function BlogSlugPage({ params }: { params: Promise<{ slug:
 
     return (
       <>
-        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(collectionSchema) }} />
-        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbSchema) }} />
+        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd(collectionSchema) }} />
+        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd(breadcrumbSchema) }} />
         <BlogCategoryHub category={category} posts={posts} />
       </>
     )
@@ -388,9 +405,9 @@ export default async function BlogSlugPage({ params }: { params: Promise<{ slug:
 
   return (
     <>
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(articleSchema) }} />
-      {faqSchema && <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(faqSchema) }} />}
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(breadcrumbSchema) }} />
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd(articleSchema) }} />
+      {faqSchema && <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd(faqSchema) }} />}
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd(breadcrumbSchema) }} />
 
       <BlogPostBody
         post={post}

@@ -1,4 +1,7 @@
-// lib/blogChecks.ts — v1
+// lib/blogChecks.ts — v2
+// ✅ v2: проверка и на линкове към /produkt/<slug> (affiliate) и /products/<slug> (собствени) —
+//    чрез НЕЗАДЪЛЖИТЕЛНИТЕ affiliateSlugs / productSlugs в AuditContext. Ако не са подадени,
+//    тези линкове не се проверяват (поведението е същото като във v1 — нищо не се чупи).
 // ЕДИН източник на истина за качествените проверки на блог пост. Ползва се
 // и от BlogTab (предупреждение преди публикуване), и от BlogHealthPanel
 // (преглед на всички постове). Чисти функции — без заявки, без React,
@@ -22,6 +25,10 @@ export interface AuditContext {
   categorySlugs: Set<string>
   /** slug-овете на активните наръчници, ако са известни (иначе не се проверява) */
   handbookSlugs?: Set<string>
+  /** slug-овете на активните affiliate продукти (/produkt/<slug>) — ако са известни */
+  affiliateSlugs?: Set<string>
+  /** slug-овете на активните собствени продукти (/products/<slug>) — ако са известни */
+  productSlugs?: Set<string>
 }
 
 const MD_LINK = /\[([^\]]+)\]\(([^)]+)\)/g
@@ -82,6 +89,14 @@ export function brokenInternalLink(href: string, ctx: AuditContext): string | nu
   m = path.match(/^\/naruchnik\/([^/]+)\/?$/)
   if (m && ctx.handbookSlugs && !ctx.handbookSlugs.has(m[1])) {
     return `Няма активен наръчник „${m[1]}“`
+  }
+  m = path.match(/^\/produkt\/([^/]+)\/?$/)
+  if (m && ctx.affiliateSlugs && !ctx.affiliateSlugs.has(m[1])) {
+    return `Няма активен партньорски продукт „${m[1]}“`
+  }
+  m = path.match(/^\/products\/([^/]+)\/?$/)
+  if (m && ctx.productSlugs && !ctx.productSlugs.has(m[1])) {
+    return `Няма активен собствен продукт „${m[1]}“`
   }
   return null
 }

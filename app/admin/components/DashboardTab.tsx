@@ -1,5 +1,6 @@
 'use client'
-// app/admin/components/DashboardTab.tsx — v15
+// app/admin/components/DashboardTab.tsx — v16
+// ✅ v16: оста на приходите ползва символа от настройките (не твърдо '€').
 // ✅ ПОДОБРЕНИЯ v15 (спрямо v14):
 //   - CallQueueCard е изнесена в общ shared компонент (./CallQueueCard) —
 //     вече има snooze (+3д/+7д) и готово (✓) бутони, плюс collapse с
@@ -238,7 +239,7 @@ export function DashboardTab({
   stats, orders, leads, analytics, pageViews,
   onRefresh, onViewOrder, onOpenCustomer, onTabChange, loading=false,
 }: Props) {
-  const { fmt: formatPrice } = useCurrency()
+  const { fmt: formatPrice, symbol: currencySymbol } = useCurrency()
   const [hovered, setHovered] = useState<string|null>(null)
   const [range,   setRange]   = useState<Range>(30)
 
@@ -479,7 +480,7 @@ export function DashboardTab({
               </defs>
               <CartesianGrid strokeDasharray="3 3" stroke="#f3f4f6"/>
               <XAxis dataKey="date" tick={{fontSize:10,fill:'#94a3b8'}} tickLine={false} axisLine={false} interval={range===1?1:getXAxisInterval(range)}/>
-              <YAxis tick={{fontSize:10,fill:'#94a3b8'}} tickLine={false} axisLine={false} tickFormatter={v=>`${v}€`} width={44} domain={[0,(dataMax:number)=>Math.ceil((dataMax||1)*1.2)]}/>
+              <YAxis tick={{fontSize:10,fill:'#94a3b8'}} tickLine={false} axisLine={false} tickFormatter={v=>`${v}${currencySymbol}`} width={44} domain={[0,(dataMax:number)=>Math.ceil((dataMax||1)*1.2)]}/>
               <Tooltip
                 formatter={(v:number, name:string) => [name==='revenue'?formatPrice(v):v, name==='revenue'?'Приход':'Поръчки']}
                 contentStyle={{border:'1px solid #e5e7eb',borderRadius:8,fontSize:12,boxShadow:'0 4px 12px rgba(0,0,0,.06)'}}

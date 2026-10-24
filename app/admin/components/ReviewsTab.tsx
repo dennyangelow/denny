@@ -183,7 +183,8 @@ export function ReviewsTab() {
   const del = async (id: string) => {
     if (!confirm('Изтрий този отзив?')) return
     try {
-      await fetch(`/api/reviews/${id}`, { method: 'DELETE' })
+      const res = await fetch(`/api/reviews/${id}`, { method: 'DELETE' })
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
       toast.success('Изтрито')
       setItems(prev => prev.filter(r => r.id !== id))
       if (editing?.id === id) setEditing(null)
@@ -192,20 +193,22 @@ export function ReviewsTab() {
 
   const quickStatus = async (item: Review, status: ReviewStatus) => {
     try {
-      await fetch(`/api/reviews/${item.id}`, {
+      const res = await fetch(`/api/reviews/${item.id}`, {
         method: 'PATCH', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status }),
       })
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
       setItems(prev => prev.map(r => r.id === item.id ? { ...r, status } : r))
     } catch { toast.error('Грешка') }
   }
 
   const toggleFeatured = async (item: Review) => {
     try {
-      await fetch(`/api/reviews/${item.id}`, {
+      const res = await fetch(`/api/reviews/${item.id}`, {
         method: 'PATCH', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ featured_home: !item.featured_home }),
       })
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
       setItems(prev => prev.map(r => r.id === item.id ? { ...r, featured_home: !r.featured_home } : r))
     } catch { toast.error('Грешка') }
   }
