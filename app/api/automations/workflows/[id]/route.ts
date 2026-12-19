@@ -1,4 +1,13 @@
-// app/api/automations/workflows/[id]/route.ts — v2
+// app/api/automations/workflows/[id]/route.ts — v3
+//
+// ПОПРАВКИ v3 (спрямо v2):
+//   ✅ Замяната на стъпките е безопасна: редовете се подготвят ПРЕДИ изтриването, а ако
+//      записът на новите стъпки се провали, старите се връщат. Преди при такава грешка
+//      автоматизацията оставаше БЕЗ стъпки, а всички вече записани клиенти (enrollments)
+//      се маркираха тихо като "completed" и сериите им спираха.
+//   ✅ Максимум 20 стъпки; от полетата на workflow-а се махат id/created_at/stats/
+//      workflow_steps (не са колони за запис).
+//
 //
 // ПОПРАВКИ v2 (спрямо v1) — Мега план:
 //   ✅ steps вече пази и delay_hours (не само delay_days) и conditions
@@ -34,8 +43,31 @@ function sanitizeConditions(input: any): Record<string, any> {
 
 export async function PATCH(req: NextRequest, { params }: { params: { id: string } }) {
   try {
-    const body = await req.json()
-    const { steps, ...fields } = body
+    const body = await req.json().catch(() => null)
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return NextResponse.json({ error: 'Невалидна заявка' }, { status: 400 })
+    }
+    const { steps, id: _id, created_at: _c, stats: _s, workflow_steps: _ws, ...fields } = body
+
+    // ✅ v3 — проверяваме и подготвяме стъпките ПРЕДИ да пипаме базата
+    let rows: Record<string, any>[] | null = null
+    if (Array.isArray(steps)) {
+      if (steps.length > 20) {
+        return NextResponse.json({ error: 'Максимум 20 стъпки' }, { status: 400 })
+      }
+      if (steps.some((s: any) => !s.template_key || typeof s.template_key !== 'string')) {
+        return NextResponse.json({ error: 'Всяка стъпка трябва да сочи към темплейт (template_key)' }, { status: 400 })
+      }
+      rows = steps.map((s: any, i: number) => ({
+        workflow_id:  params.id,
+        step_number:  i + 1,
+        delay_days:   Math.max(0, Number(s.delay_days) || 0),
+        delay_hours:  Math.max(0, Math.min(23, Number(s.delay_hours) || 0)),
+        template_key: s.template_key,
+        active:       s.active ?? true,
+        conditions:   sanitizeConditions(s.conditions),
+      }))
+    }
 
     if (Object.keys(fields).length > 0) {
       const { error } = await supabaseAdmin
@@ -50,26 +82,23 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
     //    workflow. Съществуващи enrollments не се пипат — те продължават
     //    по current_step/next_run_at, каквито си бяха, следващият им
     //    lookup по step_number ще намери новите стъпки автоматично.
-    if (Array.isArray(steps)) {
-      if (steps.some((s: any) => !s.template_key || typeof s.template_key !== 'string')) {
-        return NextResponse.json({ error: 'Всяка стъпка трябва да сочи към темплейт (template_key)' }, { status: 400 })
-      }
+    if (rows) {
+      // резервно копие на старите стъпки — за връщане при грешка
+      const { data: oldSteps } = await supabaseAdmin
+        .from('workflow_steps').select('*').eq('workflow_id', params.id)
 
       const { error: delErr } = await supabaseAdmin.from('workflow_steps').delete().eq('workflow_id', params.id)
       if (delErr) return NextResponse.json({ error: delErr.message }, { status: 500 })
 
-      if (steps.length > 0) {
-        const rows = steps.map((s: any, i: number) => ({
-          workflow_id:  params.id,
-          step_number:  i + 1,
-          delay_days:   Math.max(0, Number(s.delay_days) || 0),
-          delay_hours:  Math.max(0, Math.min(23, Number(s.delay_hours) || 0)),
-          template_key: s.template_key,
-          active:       s.active ?? true,
-          conditions:   sanitizeConditions(s.conditions),
-        }))
+      if (rows.length > 0) {
         const { error: insErr } = await supabaseAdmin.from('workflow_steps').insert(rows)
-        if (insErr) return NextResponse.json({ error: insErr.message }, { status: 500 })
+        if (insErr) {
+          if (oldSteps && oldSteps.length > 0) {
+            const { error: restoreErr } = await supabaseAdmin.from('workflow_steps').insert(oldSteps)
+            if (restoreErr) console.error('[workflows/[id]] restore steps failed:', restoreErr.message)
+          }
+          return NextResponse.json({ error: insErr.message }, { status: 500 })
+        }
       }
     }
 

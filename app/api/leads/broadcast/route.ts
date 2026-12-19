@@ -1,4 +1,7 @@
-// app/api/leads/broadcast/route.ts — v5
+// app/api/leads/broadcast/route.ts — v6
+//
+// ПОПРАВКИ v6: изисква админ и тук (defense-in-depth) — иначе ендпойнтът, който праща имейл до ВСИЧКИ
+//   абонати, разчита само на middleware. Други промени няма.
 //
 // ПОПРАВКИ v5 — изпращане на ПОРЦИИ (работи за хиляди абонати):
 //   Заявката обработва най-много CHUNK абоната (от `offset`) и връща
@@ -50,6 +53,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabase'
 import { sendEmail } from '@/lib/mailer'
 import { buildUnsubscribeUrl } from '@/lib/unsubscribe-token'
+import { isAdminRequest } from '@/lib/admin-guard'
 
 export const maxDuration = 300
 
@@ -116,6 +120,9 @@ async function claimBroadcastSlot(): Promise<{ ok: true } | { ok: false; resetIn
 }
 
 export async function POST(req: NextRequest) {
+  if (!(await isAdminRequest(req))) {
+    return NextResponse.json({ error: 'Неоторизиран достъп' }, { status: 401 })
+  }
   let payload: any
   try { payload = await req.json() } catch { payload = null }
   const { subject, body, tags, onlySubscribed = true } = payload || {}

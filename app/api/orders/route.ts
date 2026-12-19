@@ -1,4 +1,16 @@
-// app/api/orders/route.ts — v12
+// app/api/orders/route.ts — v14
+// ✅ v13 → v14: GET приема ?lean=1 — връща поръчките БЕЗ order_items (в пъти по-малък отговор и
+//    без JOIN). Ползва го таблото (hooks/useAdminData.ts v21) за бързо първо отваряне; пълният
+//    списък с артикулите идва с втора заявка (без lean). POST е непроменен.
+//    Допълнително: ?since_days=N връща само последните N дни (по желание).
+//
+// ✅ v12 → v13: след като поръчката е записана, нищо около писмата вече не може да я
+//    превърне в грешка към клиента. Преди orderConfirmationEmail()/adminNotifyEmail()
+//    и четенето на admin_email стояха ИЗВЪН try/catch — ако шаблонът или настройките
+//    гръмнеха, клиентът получаваше 500 при вече записана поръчка, пробваше пак и се
+//    получаваха дублирани поръчки (а Discord известието не тръгваше). Двете писма
+//    тръгват едновременно (по-бърз отговор към клиента). Логването в
+//    transactional_email_logs също е изцяло в try/catch.
 // ✅ v11 → v12: ако записът на артикулите се провали, поръчката се изтрива
 //    (rollback) и клиентът получава грешка, вместо "успех" за поръчка без
 //    артикули (после нито админът, нито клиентът виждат какво е поръчано).
@@ -68,18 +80,21 @@ async function logTransactionalEmail(params: {
   ses_message_id?: string | null
   error?: string | null
 }) {
-  await supabaseAdmin.from('transactional_email_logs').insert({
-    order_id:       params.order_id,
-    to_email:       params.to_email,
-    kind:           params.kind,
-    subject:        params.subject,
-    success:        params.success,
-    ses_message_id: params.ses_message_id || null,
-    error:          params.error ? String(params.error).slice(0, 500) : null,
-    sent_at:        new Date().toISOString(),
-  }).then(({ error }) => {
+  try {
+    const { error } = await supabaseAdmin.from('transactional_email_logs').insert({
+      order_id:       params.order_id,
+      to_email:       params.to_email,
+      kind:           params.kind,
+      subject:        params.subject,
+      success:        params.success,
+      ses_message_id: params.ses_message_id || null,
+      error:          params.error ? String(params.error).slice(0, 500) : null,
+      sent_at:        new Date().toISOString(),
+    })
     if (error) console.error('[transactional_email_logs] insert error:', error.message)
-  })
+  } catch (e: any) {
+    console.error('[transactional_email_logs] insert failed:', e?.message || e)
+  }
 }
 
 export async function POST(req: NextRequest) {
@@ -266,11 +281,16 @@ export async function POST(req: NextRequest) {
     }
 
     // ── Emails (през Amazon SES, подателят идва от Настройки) ───────────────
-    // ✅ v11 — всеки опит (успех/грешка) се логва в transactional_email_logs.
-    if (order.customer_email) {
-      const { subject, html } = await orderConfirmationEmail({ order, items: orderItems })
+    // ✅ v13 — поръчката вече Е записана. Каквото и да стане с писмата (шаблон,
+    //    настройки, SES), клиентът получава "успех". Всеки опит се логва в
+    //    transactional_email_logs (успех или грешка).
+    const sendCustomerEmail = async () => {
+      if (!order.customer_email) return
+      let subject = ''
       try {
-        const result = await sendEmail({ to: order.customer_email, subject, html })
+        const tpl = await orderConfirmationEmail({ order, items: orderItems })
+        subject = tpl.subject
+        const result = await sendEmail({ to: order.customer_email, subject, html: tpl.html })
         await logTransactionalEmail({
           order_id: order.id, to_email: order.customer_email, kind: 'order_confirmation',
           subject, success: true, ses_message_id: result.messageId,
@@ -279,29 +299,37 @@ export async function POST(req: NextRequest) {
         console.error('Customer email error:', e?.message || e)
         await logTransactionalEmail({
           order_id: order.id, to_email: order.customer_email, kind: 'order_confirmation',
-          subject, success: false, error: e?.message || e,
+          subject: subject || '(шаблонът не се генерира)', success: false, error: e?.message || e,
         })
       }
     }
 
-    const { data: adminEmailSetting } = await supabaseAdmin
-      .from('settings').select('value').eq('key', 'admin_email').maybeSingle()
-    const adminEmail = adminEmailSetting?.value || process.env.ADMIN_EMAIL || 'support@dennyangelow.com'
+    const sendAdminEmail = async () => {
+      let adminEmail = process.env.ADMIN_EMAIL || 'support@dennyangelow.com'
+      let subject = ''
+      try {
+        const { data: adminEmailSetting } = await supabaseAdmin
+          .from('settings').select('value').eq('key', 'admin_email').maybeSingle()
+        adminEmail = adminEmailSetting?.value || adminEmail
 
-    const { subject: as, html: ah } = await adminNotifyEmail({ order, items: orderItems, siteUrl: process.env.NEXT_PUBLIC_SITE_URL })
-    try {
-      const result = await sendEmail({ to: adminEmail, subject: as, html: ah })
-      await logTransactionalEmail({
-        order_id: order.id, to_email: adminEmail, kind: 'admin_notify',
-        subject: as, success: true, ses_message_id: result.messageId,
-      })
-    } catch (e: any) {
-      console.error('Admin email error:', e?.message || e)
-      await logTransactionalEmail({
-        order_id: order.id, to_email: adminEmail, kind: 'admin_notify',
-        subject: as, success: false, error: e?.message || e,
-      })
+        const tpl = await adminNotifyEmail({ order, items: orderItems, siteUrl: process.env.NEXT_PUBLIC_SITE_URL })
+        subject = tpl.subject
+        const result = await sendEmail({ to: adminEmail, subject, html: tpl.html })
+        await logTransactionalEmail({
+          order_id: order.id, to_email: adminEmail, kind: 'admin_notify',
+          subject, success: true, ses_message_id: result.messageId,
+        })
+      } catch (e: any) {
+        console.error('Admin email error:', e?.message || e)
+        await logTransactionalEmail({
+          order_id: order.id, to_email: adminEmail, kind: 'admin_notify',
+          subject: subject || '(шаблонът не се генерира)', success: false, error: e?.message || e,
+        })
+      }
     }
+
+    // И двете функции хващат собствените си грешки → Promise.all никога не отхвърля
+    await Promise.all([sendCustomerEmail(), sendAdminEmail()])
 
     console.log('✅ Order created:', order.order_number, wantsInvoice ? `| Фактура: ${invoiceData?.type}` : '')
 
@@ -325,15 +353,20 @@ export async function GET(req: NextRequest) {
   const page   = Math.max(1, parseInt(searchParams.get('page')  || '1', 10) || 1)
   const limit  = Math.min(1000, Math.max(1, parseInt(searchParams.get('limit') || '20', 10) || 20))
   const status = searchParams.get('status')
+  const lean   = searchParams.get('lean') === '1'
+  const sinceDays = parseInt(searchParams.get('since_days') || '0', 10) || 0
 
   let query = supabaseAdmin
     .from('orders')
-    .select('*, order_items(*)', { count: 'exact' })
+    .select(lean ? '*' : '*, order_items(*)', { count: 'exact' })
     .order('created_at', { ascending: false })
     .range((page - 1) * limit, page * limit - 1)
 
   if (status && status !== 'all') {
     query = query.eq('status', status)
+  }
+  if (sinceDays > 0) {
+    query = query.gte('created_at', new Date(Date.now() - sinceDays * 86_400_000).toISOString())
   }
 
   const { data, error, count } = await query

@@ -1,4 +1,6 @@
-// app/api/leads/unsubscribe/route.ts — v2
+// app/api/leads/unsubscribe/route.ts — v3
+// ✅ v2 → v3: 500 отговорът не връща вътрешното съобщение на грешката (ендпойнтът е публичен).
+//
 //
 // ПОПРАВКИ v2 (спрямо v1):
 //   ✅ Изисква валиден `token` (lib/unsubscribe-token.ts) — преди всеки,
@@ -46,6 +48,7 @@ export async function POST(req: NextRequest) {
     if (error) throw error
     return NextResponse.json({ success: true })
   } catch (error: any) {
-    return NextResponse.json({ error: error.message }, { status: 500 })
+    console.error('[leads/unsubscribe] error:', error?.message || error)
+    return NextResponse.json({ error: 'Грешка при отписването. Опитай отново.' }, { status: 500 })
   }
 }

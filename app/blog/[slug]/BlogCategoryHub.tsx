@@ -1,4 +1,6 @@
-// app/blog/[slug]/BlogCategoryHub.tsx — v2
+// app/blog/[slug]/BlogCategoryHub.tsx — v3
+// ✅ v3: показва category.long_text (pillar текст с вътрешни линкове — досега се пазеше в базата,
+//    но никъде не се рендваше). Абзаци = празен ред; поддържа [текст](/линк) и **удебелен**.
 // ✅ v2: next/link (prefetch=false), дата през formatBlogDate (Europe/Sofia, без hydration mismatch).
 // ✅ НОВ файл. Pillar/hub страница за категория (/blog/domati,
 //    /blog/krastavici и т.н.) — рендва се от app/blog/[slug]/page.tsx
@@ -10,6 +12,7 @@ import Link from 'next/link'
 import { SafeImg } from '@/components/client/SafeImg'
 import type { BlogListPost, BlogCategory } from '@/lib/blog'
 import { deriveExcerpt, formatBlogDate } from '@/lib/blog'
+import { renderRichText } from '@/lib/blogRichText'
 
 interface Props {
   category: BlogCategory
@@ -17,6 +20,8 @@ interface Props {
 }
 
 export default function BlogCategoryHub({ category, posts }: Props) {
+  const longParagraphs = String(category.long_text || '')
+    .replace(/\r\n/g, '\n').split(/\n{2,}/).map(t => t.trim()).filter(Boolean)
   return (
     <>
       <div className="blog-hero">
@@ -32,6 +37,13 @@ export default function BlogCategoryHub({ category, posts }: Props) {
       </div>
 
       <div className="blog-list-wrap">
+        {longParagraphs.length > 0 && (
+          <section className="blog-cat-intro" style={{ maxWidth: 760, margin: '0 auto 36px' }}>
+            {longParagraphs.map((para, i) => (
+              <p key={i} style={{ fontSize: 16.5, lineHeight: 1.75, margin: '0 0 14px' }}>{renderRichText(para)}</p>
+            ))}
+          </section>
+        )}
         {posts.length === 0 ? (
           <div className="blog-empty">
             <div style={{ fontSize: 40, marginBottom: 10 }}>🌱</div>

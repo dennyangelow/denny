@@ -1,5 +1,8 @@
 'use client'
-// components/blog/AffiliateTrackedLink.tsx — v4
+// components/blog/AffiliateTrackedLink.tsx — v6
+// ✅ v6: кликът по СОБСТЕН продукт (sponsored=false) със зададен refPost вече се записва в статистиката по статия
+//    (trackBlogOwnClick). Партньорските се записват както досега (+ статията).
+// ✅ v5: нов по избор prop refPost (slug на статията) → отива към trackAffiliateClick като ref_post.
 // ✅ v4: next/link (клиентска навигация) вместо <a>; prefetch=false — статията може да има много
 //    продуктови карти и не искаме да се дърпат всичките при зареждане. Tracking-ът е непроменен.
 // ✅ v3: `source` вече има стойност по подразбиране 'blog'. Този компонент живее в components/blog и се
@@ -22,7 +25,7 @@
 //    друг линк в статията. Click tracking-ът за affiliate product embed-и
 //    е запазен, само вече е чисто за аналитика, не влияе на rel/target.
 import Link from 'next/link'
-import { trackAffiliateClick } from '@/lib/trackAffiliateClick'
+import { trackAffiliateClick, trackBlogOwnClick } from '@/lib/trackAffiliateClick'
 
 interface Props {
   href: string
@@ -40,6 +43,8 @@ interface Props {
    *  измерение от partner. Позволява статистика по канал БЕЗ да жертваш
    *  кой е реалният мърчант (виж bySource в GET-а на affiliate-click route). */
   source?: string
+  /** slug на статията, в която е картата — за да се знае коя статия носи кликовете */
+  refPost?: string
   /** true = продуктът идва от affiliate таблицата → трекваме клика за
    *  аналитика. НЕ означава rel=nofollow — href винаги е вътрешна страница. */
   sponsored: boolean
@@ -47,13 +52,16 @@ interface Props {
   className?: string
 }
 
-export function AffiliateTrackedLink({ href, slug, partner, source = 'blog', sponsored, children, className }: Props) {
+export function AffiliateTrackedLink({ href, slug, partner, source = 'blog', refPost, sponsored, children, className }: Props) {
   return (
     <Link
       href={href}
       prefetch={false}
       className={className}
-      onClick={() => sponsored && trackAffiliateClick(partner || 'unknown', slug, source)}
+      onClick={() => {
+        if (sponsored) trackAffiliateClick(partner || 'unknown', slug, source, refPost)
+        else if (refPost) trackBlogOwnClick(slug, refPost)
+      }}
     >
       {children}
     </Link>

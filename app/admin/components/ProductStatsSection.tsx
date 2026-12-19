@@ -1,5 +1,9 @@
 'use client'
-// app/admin/components/ProductStatsSection.tsx — v1
+// app/admin/components/ProductStatsSection.tsx — v2
+// ✅ v2: ФИКС на краш "Rendered fewer hooks than expected": `if (orders.length === 0) return null`
+//    стоеше ПРЕДИ useMemo(rangeLabel) → при изтриване на всички поръчки (или първо зареждане)
+//    броят hooks се променяше и React гърмеше. Ранният return е преместен след всички hooks.
+//    + размерът се разпознава само при цяло число ("15 литра" вече не се брои за 5л).
 // "Продадени продукти" секция с date range picker
 //
 // USAGE в OrdersTab.tsx:
@@ -82,8 +86,8 @@ function formatDateBG(isoDate: string): string {
 
 function analyzeProducts(orders: Order[]) {
   function detectSize(name: string): '5L' | '20L' | 'other' {
-    if (/20\s*литра/i.test(name) || /20L/i.test(name)) return '20L'
-    if (/5\s*литра/i.test(name)  || /5L/i.test(name))  return '5L'
+    if (/(^|\D)20\s*литра/i.test(name) || /(^|\D)20\s*L\b/i.test(name)) return '20L'
+    if (/(^|\D)5\s*литра/i.test(name)  || /(^|\D)5\s*L\b/i.test(name))  return '5L'
     return 'other'
   }
   function detectLine(name: string): 'AMINO' | 'NITRO' | 'Terra' | 'other' {
@@ -166,8 +170,6 @@ export function ProductStatsSection({ orders, formatPrice }: Props) {
   // ── Product stats ─────────────────────────────────────────────────────────
   const stats = useMemo(() => analyzeProducts(filteredOrders), [filteredOrders])
 
-  if (orders.length === 0) return null
-
   // ── Range label ───────────────────────────────────────────────────────────
   const rangeLabel = useMemo(() => {
     if (preset === 'all') return 'Всички поръчки'
@@ -180,6 +182,9 @@ export function ProductStatsSection({ orders, formatPrice }: Props) {
     if (start && end) return `${formatDateBG(start)} — ${formatDateBG(end)}`
     return ''
   }, [preset, customFrom, customTo, activeRange, today])
+
+  // ✅ v2 — след ВСИЧКИ hooks
+  if (orders.length === 0) return null
 
   return (
     <div style={{

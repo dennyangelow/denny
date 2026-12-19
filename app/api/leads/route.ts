@@ -1,4 +1,20 @@
-// ФАЙЛ: app/api/leads/route.ts — v24
+// ФАЙЛ: app/api/leads/route.ts — v27
+//
+// ПОПРАВКИ v27 (спрямо v26):
+//   ✅ GET приема ?lean=1 — връща само id, email, created_at, subscribed (≈5× по-малък отговор).
+//      Ползва го таблото за графиката "Нови абонати"; пълният списък (с тагове, utm, телефон…)
+//      се тегли само когато отвориш таб Email.
+//
+// ПОПРАВКИ v26 (спрямо v25):
+//   ✅ GET приема ?count_only=1 — връща само броя ({ leads: [], total }) с една лека HEAD-заявка,
+//      без да тегли редовете. Таблото (hooks/useAdminData.ts v21) ползва това, за да покаже броя
+//      веднага; пълният списък идва после на заден план. POST е непроменен.
+//
+// ПОПРАВКИ v25 (спрямо v24):
+//   ✅ utm_source/utm_medium/utm_campaign вече НЕ се изтриват при повторно изпращане. Преди: lead,
+//      дошъл от блога с utm_campaign=blog-<статия>, изтеглил после втори наръчник от друга форма
+//      (без utm) → upsert записваше null и атрибуцията изчезваше. Сега utm се презаписва само когато
+//      новата заявка носи стойност. (source и naruchnik_slug си остават „последно изтегляне“ — както досега.)
 //
 // ПОПРАВКИ v24 (спрямо v23):
 //   ✅ Отписан човек (subscribed=false) вече НЕ се връща автоматично в абонатите
@@ -27,6 +43,7 @@ import { sendEmail } from '@/lib/mailer'
 import { serverValidate } from '@/lib/validation'
 import { hasValidMx } from '@/lib/mx-check'
 import { enrollAndRunFirstStep } from '@/lib/automations'
+import { isAdminRequest } from '@/lib/admin-guard'
 
 export async function POST(req: NextRequest) {
   const ip = getIP(req)
@@ -110,9 +127,9 @@ export async function POST(req: NextRequest) {
       phone:              upsertPhone,
       source:             clip(source, 60) || 'naruchnik',
       naruchnik_slug:     slug,
-      utm_source:         clip(utm_source, 100),
-      utm_medium:         clip(utm_medium, 100),
-      utm_campaign:       clip(utm_campaign, 100),
+      ...(clip(utm_source, 100)   ? { utm_source:   clip(utm_source, 100) }   : {}),
+      ...(clip(utm_medium, 100)   ? { utm_medium:   clip(utm_medium, 100) }   : {}),
+      ...(clip(utm_campaign, 100) ? { utm_campaign: clip(utm_campaign, 100) } : {}),
       downloaded_at:      now,
       subscribed:         !wasUnsubscribed,
       ...(wasUnsubscribed ? {} : { last_email_sent_at: now }),
@@ -200,13 +217,27 @@ export async function POST(req: NextRequest) {
 }
 
 export async function GET(req: NextRequest) {
+  // ✅ v25: списъкът с имейли/телефони е само за админ (преди разчиташе единствено на middleware)
+  if (!(await isAdminRequest(req))) {
+    return NextResponse.json({ error: 'Неоторизиран достъп' }, { status: 401 })
+  }
   const { searchParams } = new URL(req.url)
   const page       = Math.max(1, parseInt(searchParams.get('page')  || '1'))
   const limit      = Math.min(1000, parseInt(searchParams.get('limit') || '500'))
   const subscribed = searchParams.get('subscribed')
 
+  // ✅ v26: само броят (без редове)
+  if (searchParams.get('count_only') === '1') {
+    let cq = supabaseAdmin.from('leads').select('id', { count: 'exact', head: true })
+    if (subscribed !== null) cq = cq.eq('subscribed', subscribed === 'true')
+    const { count, error: cErr } = await cq
+    if (cErr) return NextResponse.json({ error: cErr.message }, { status: 500 })
+    return NextResponse.json({ leads: [], total: count ?? 0 })
+  }
+
+  const lean = searchParams.get('lean') === '1'
   let query = supabaseAdmin
-    .from('leads').select('*', { count: 'exact' })
+    .from('leads').select(lean ? 'id, email, created_at, subscribed' : '*', { count: 'exact' })
     .order('created_at', { ascending: false })
     .range((page - 1) * limit, page * limit - 1)
 

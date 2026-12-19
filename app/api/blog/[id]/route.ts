@@ -1,4 +1,12 @@
-// app/api/blog/[id]/route.ts — v3
+// app/api/blog/[id]/route.ts — v4
+// ✅ v4 (спрямо v3):
+//   • content се валидира (validateBlogContent) преди запис.
+//   • has_affiliate_links: ако последният affiliate embed е махнат от текста, флагът се изключва
+//     (преди оставаше true завинаги → банер „партньорски линкове“ на статия без такива).
+//     Ръчно включен флаг (статията и преди не е имала affiliate embed) се пази.
+//   • Смяна на slug → записва се 301 в blog_redirects (old_slug → new_slug); ако таблицата още я
+//     няма, стъпката тихо се прескача. Връщане към стар slug чисти обратния ред.
+//   • auto-excerpt през plainFromRichText; ревалидира и /sitemap.xml + /blog/rss.xml.
 // ✅ v3: PATCH / DELETE / GET изискват админ и тук (defense-in-depth, освен middleware).
 // ✅ PATCH  — обновява конкретен пост (admin only)
 // ✅ DELETE — архивира конкретен пост (soft delete, admin only)
@@ -26,7 +34,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabase'
 import { revalidatePath } from 'next/cache'
-import { estimateReadingTime, hasAffiliateEmbeds, isValidSlug } from '@/lib/blog'
+import { estimateReadingTime, hasAffiliateEmbeds, isValidSlug, validateBlogContent, autoExcerpt } from '@/lib/blog'
 import { isAdminRequest } from '@/lib/admin-guard'
 
 const unauthorized = () => NextResponse.json({ error: 'Неоторизиран достъп' }, { status: 401 })
@@ -45,7 +53,7 @@ export async function PATCH(
 
     // ✅ Старото състояние ПРЕДИ update-а — за published_at, slug и revalidate.
     const { data: before } = await supabaseAdmin
-      .from('blog_posts').select('slug, category, status, published_at').eq('id', id).maybeSingle()
+      .from('blog_posts').select('slug, category, status, published_at, title, content').eq('id', id).maybeSingle()
     if (!before) return NextResponse.json({ error: 'Постът не е намерен' }, { status: 404 })
 
     if ('slug' in rest) {
@@ -70,17 +78,24 @@ export async function PATCH(
       }
     }
 
+    if (rest.content !== undefined) {
+      const bad = validateBlogContent(rest.content)
+      if (bad) return NextResponse.json({ error: `Невалидно съдържание: ${bad}` }, { status: 400 })
+    }
     if (Array.isArray(rest.content)) {
       rest.reading_time_minutes = estimateReadingTime(rest.content)
-      if (hasAffiliateEmbeds(rest.content)) rest.has_affiliate_links = true
+      if (hasAffiliateEmbeds(rest.content)) {
+        rest.has_affiliate_links = true
+      } else if (hasAffiliateEmbeds(before.content as any)) {
+        // последният affiliate embed е махнат → флагът е бил автоматичен, изключваме го
+        rest.has_affiliate_links = false
+      }
 
       if (!rest.excerpt) {
-        const firstParagraph = rest.content.find((b: any) => b.type === 'paragraph')
-        if (firstParagraph?.text) {
-          const text = String(firstParagraph.text).trim()
-          rest.excerpt = text.length > 160 ? text.slice(0, 159).trimEnd() + '…' : text
-        }
+        const ex = autoExcerpt(rest.content)
+        if (ex) rest.excerpt = ex
       }
+
     }
 
     // ✅ v2: дата на публикуване — само ако още няма такава.
@@ -112,8 +127,18 @@ export async function PATCH(
       return NextResponse.json({ error: error.message }, { status: 500 })
     }
 
+    // ✅ v4: 301 от стария адрес (ако blog_redirects съществува; грешките са без значение за записа)
+    if (before.slug && data?.slug && before.slug !== data.slug) {
+      try {
+        await supabaseAdmin.from('blog_redirects').upsert({ old_slug: before.slug, new_slug: data.slug }, { onConflict: 'old_slug' })
+        await supabaseAdmin.from('blog_redirects').delete().eq('old_slug', data.slug)
+      } catch { /* таблицата още не е създадена */ }
+    }
+
     revalidatePath('/blog')
     revalidatePath('/')
+    revalidatePath('/sitemap.xml')
+    revalidatePath('/blog/rss.xml')
     if (data?.slug) revalidatePath(`/blog/${data.slug}`)
     if (before.slug && before.slug !== data?.slug) revalidatePath(`/blog/${before.slug}`)
     if (data?.category) revalidatePath(`/blog/${data.category}`)
@@ -163,6 +188,8 @@ export async function DELETE(
 
     revalidatePath('/blog')
     revalidatePath('/')
+    revalidatePath('/sitemap.xml')
+    revalidatePath('/blog/rss.xml')
     if (existing.slug) revalidatePath(`/blog/${existing.slug}`)
     if (existing.category) revalidatePath(`/blog/${existing.category}`)
 

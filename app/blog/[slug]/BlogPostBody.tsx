@@ -1,4 +1,7 @@
-// app/blog/[slug]/BlogPostBody.tsx — v9
+// app/blog/[slug]/BlogPostBody.tsx — v10.1
+// ✅ v10.1: слага refPost (slug на статията) на продуктовите карти → affiliate кликовете могат да се свържат със статията.
+// ✅ v10: „Обновено на“ по updated_at. Останалото — непроменено
+//    (повторени embed-и НЕ се скриват — всичко, което е в статията, се показва).
 // ✅ v9: next/link (prefetch=false) за вътрешните линкове; датите през formatBlogDate (Europe/Sofia).
 //    Props са непроменени.
 // ✅ v8 (спрямо v7) — props на компонента са съвместими с v7 (related вече
@@ -88,10 +91,12 @@ function ProductEmbed({
   block,
   resolved,
   variant = 'inline',
+  postSlug,
 }: {
   block: ProductEmbedBlock
   resolved?: ResolvedEmbedProduct
   variant?: 'inline' | 'card'
+  postSlug?: string
 }) {
   if (!resolved) return null
 
@@ -130,6 +135,7 @@ function ProductEmbed({
           slug={resolved.key.split(':')[1]}
           partner={resolved.partner}
           source="blog"
+          refPost={postSlug}
           sponsored={resolved.affiliate}
           className="bp-product-card-btn"
         >
@@ -165,6 +171,7 @@ function ProductEmbed({
           slug={resolved.key.split(':')[1]}
           partner={resolved.partner}
           source="blog"
+          refPost={postSlug}
           sponsored={resolved.affiliate}
           className="bp-product-embed-btn"
         >
@@ -221,7 +228,7 @@ function Block({
         ? <ol>{block.items.map((it, i) => <li key={i}>{renderRichText(it)}</li>)}</ol>
         : <ul>{block.items.map((it, i) => <li key={i}>{renderRichText(it)}</li>)}</ul>
     case 'product_embed':
-      return <ProductEmbed block={block} resolved={resolvedProducts[`${block.product_type}:${block.slug}`]} />
+      return <ProductEmbed block={block} resolved={resolvedProducts[`${block.product_type}:${block.slug}`]} postSlug={postSlug} />
     case 'handbook_embed': {
       const b = block as HandbookEmbedBlock
       const resolved = resolvedHandbooks[b.slug]
@@ -286,9 +293,10 @@ export default function BlogPostBody({
 
   // ✅ НОВО — само ако реално има значима разлика (>1 ден), за да не
   //    показва "Обновено на [същия ден]" при незначителен re-save.
-  const showUpdated = !!(post.updated_at && post.published_at &&
-    new Date(post.updated_at).getTime() - new Date(post.published_at).getTime() > DAY_MS)
-  const updatedDate = showUpdated ? formatBlogDate(post.updated_at) : null
+  const modifiedRaw = post.updated_at
+  const showUpdated = !!(modifiedRaw && post.published_at &&
+    new Date(modifiedRaw).getTime() - new Date(post.published_at).getTime() > DAY_MS)
+  const updatedDate = showUpdated ? formatBlogDate(modifiedRaw) : null
 
   const content  = post.content || []
   const segments = groupContentBlocks(content)
@@ -354,6 +362,7 @@ export default function BlogPostBody({
                   block={block}
                   resolved={resolvedProducts[`${block.product_type}:${block.slug}`]}
                   variant="card"
+                  postSlug={post.slug}
                 />
               ))}
             </div>

@@ -1,4 +1,8 @@
-// app/api/automations/tick/route.ts — v2
+// app/api/automations/tick/route.ts — v3
+// ✅ v2 → v3: maxDuration = 60. Един tick праща до 30 писма (по ~150 мс пауза + SES) и
+//    сканира поръчки/колички — при кратък лимит на функцията процесът можеше да бъде
+//    прекъснат по средата. Нищо друго не е променено.
+// ✅ v1 → v2 (сигурност): вж. по-долу.
 // ✅ v1 → v2 (сигурност): ако CRON_SECRET липсва, v1 връщаше "разрешено" и
 //    ендпойнтът (който праща имейли) ставаше достъпен за всеки. Сега
 //    без CRON_SECRET отворено е САМО при локална разработка (NODE_ENV !== 'production');
@@ -15,6 +19,8 @@
 
 import { NextRequest, NextResponse } from 'next/server'
 import { processDueEnrollments } from '@/lib/automations'
+
+export const maxDuration = 60
 
 function isAuthorized(req: NextRequest): boolean {
   const cronSecret = process.env.CRON_SECRET

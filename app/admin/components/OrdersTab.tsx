@@ -1,5 +1,7 @@
 'use client'
-// app/admin/components/OrdersTab.tsx — v11
+// app/admin/components/OrdersTab.tsx — v12
+// ✅ v12: избраните чекбоксове се чистят и при смяна на търсене/оферта/Discord филтър —
+//    преди скрити (невидими) поръчки оставаха избрани и влизаха в "Изтрий N" / масова смяна на статус.
 // ✅ v11: Трайно изтриване на поръчки (единично от модала + масово с чекбоксове) през
 //    <DeleteOrdersDialog> → POST /api/orders/purge (трие и свързаните клиенти/колички/leads по избор).
 //    Бутон "Избери всички N резултата" — за да изтриеш всички тестови поръчки наведнъж.
@@ -674,7 +676,7 @@ export function OrdersTab({ orders, onStatusChange, onPaymentChange, initialOrde
             ))}
           </div>
           <input placeholder="🔍 Търси..."
-            value={search} onChange={e => { setSearch(e.target.value); setPage(1) }}
+            value={search} onChange={e => { setSearch(e.target.value); setPage(1); setChecked(new Set()) }}
             style={{ padding: '9px 14px', border: '1px solid var(--border)', borderRadius: 9, fontFamily: 'inherit', fontSize: 16, width: isMobile ? '100%' : 260, background: '#fff', color: 'var(--text)', outline: 'none' }}
             onFocus={e => e.target.style.borderColor = '#2d6a4f'}
             onBlur={e => e.target.style.borderColor = 'var(--border)'}
@@ -812,7 +814,7 @@ export function OrdersTab({ orders, onStatusChange, onPaymentChange, initialOrde
           { key: 'cross_sell',    label: '🔀 Крос-сел',       color: '#1d4ed8', bg: '#eff6ff' },
         ] as const).map(opt => (
           <button key={opt.key} className="filter-btn"
-            onClick={() => { setOfferFilter(opt.key); setPage(1) }}
+            onClick={() => { setOfferFilter(opt.key); setPage(1); setChecked(new Set()) }}
             style={{
               padding: '4px 10px', borderRadius: 99, fontSize: 11.5, cursor: 'pointer',
               border: `1px solid ${offerFilter === opt.key ? opt.color + '55' : 'var(--border)'}`,
@@ -833,7 +835,7 @@ export function OrdersTab({ orders, onStatusChange, onPaymentChange, initialOrde
           { key: 'unsent', label: '🟡 Пропуснати' },
         ] as const).map(opt => (
           <button key={opt.key} className="filter-btn"
-            onClick={() => { setDiscordFilter(opt.key); setPage(1) }}
+            onClick={() => { setDiscordFilter(opt.key); setPage(1); setChecked(new Set()) }}
             style={{
               padding: '4px 10px', borderRadius: 99, fontSize: 11.5, cursor: 'pointer',
               border: `1px solid ${discordFilter === opt.key ? '#2d6a4f55' : 'var(--border)'}`,

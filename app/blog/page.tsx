@@ -1,4 +1,6 @@
-// app/blog/page.tsx — v5
+// app/blog/page.tsx — v6
+// ✅ v6: <title> БЕЗ марка (решение на собственика) — title.absolute; OG/Twitter заглавията също;
+//    dateModified в schema-та по updated_at → published_at.
 // ✅ ПРОМЯНА спрямо v4:
 //   • <title>: "| Denny Angelow" е махнат от низа — root layout.tsx има
 //     title.template '%s | Denny Angelow', така че преди заглавието излизаше
@@ -29,26 +31,54 @@ const AUTHOR_NAME = 'Denny Angelow'
 const FALLBACK_OG = `${BASE_URL}/og-image.jpg`
 
 // ✅ Без марка — добавя се от title.template в app/layout.tsx
-const PAGE_TITLE    = 'Блог — Съвети за домати, краставици и торене'
-const PAGE_TITLE_OG = `${PAGE_TITLE} | Denny Angelow`
+const PAGE_TITLE    = 'Блог — Съвети за домати, краставици и торене'  // ✅ v6: без марка
+const PAGE_TITLE_OG = PAGE_TITLE
 const PAGE_DESC     = 'Практични статии за отглеждане на домати и краставици, торене, болести и оранжерии — от агро консултант с 8+ години опит.'
 
 const jsonLd = (o: unknown) => JSON.stringify(o).replace(/</g, '\\u003c')
 
-export const metadata: Metadata = {
-  title:       PAGE_TITLE,
-  description: PAGE_DESC,
-  alternates: {
-    canonical: `${BASE_URL}/blog`,
-    types: { 'application/rss+xml': `${BASE_URL}/blog/rss.xml` },
-  },
-  openGraph: {
-    title: PAGE_TITLE_OG, description: PAGE_DESC, url: `${BASE_URL}/blog`,
-    siteName: 'Denny Angelow', locale: 'bg_BG', type: 'website',
-    images: [{ url: FALLBACK_OG, width: 1200, height: 630, alt: PAGE_TITLE_OG }],
-  },
-  twitter: { card: 'summary_large_image', title: PAGE_TITLE_OG, description: PAGE_DESC, images: [FALLBACK_OG] },
-  robots: { index: true, follow: true },
+// ✅ v6.1: картинка за споделяне = корицата на най-новата статия (вместо липсващия /og-image.jpg).
+async function getLatestCover(): Promise<string | null> {
+  try {
+    const { data } = await supabaseAdmin
+      .from('blog_posts').select('cover_image_url')
+      .eq('active', true).eq('status', 'published')
+      .not('cover_image_url', 'is', null)
+      .order('published_at', { ascending: false }).limit(1).maybeSingle()
+    return data?.cover_image_url || null
+  } catch { return null }
+}
+
+// ✅ v8.1: картинка за споделяне (Facebook/Messenger/Viber/WhatsApp). Корицата е .webp на r2.dev —
+//    някои приложения не показват webp или режат r2.dev домейна. Минаваме я през оптимизатора на
+//    СОБСТВЕНИЯ сайт (/_next/image): crawler-ите, които не искат webp, получават JPEG от dennyangelow.com.
+//    Ако нещо се обърка, смени на false → връща се директният адрес на корицата.
+const OG_VIA_OPTIMIZER = false
+function ogImageUrl(src?: string | null): string | null {
+  if (!src) return null
+  if (src.startsWith('/')) return `${BASE_URL}${src}`
+  if (!/^https:\/\//.test(src)) return null
+  if (!OG_VIA_OPTIMIZER || src.startsWith(BASE_URL)) return src
+  return `${BASE_URL}/_next/image?url=${encodeURIComponent(src)}&w=1200&q=75`
+}
+
+export async function generateMetadata(): Promise<Metadata> {
+  const og = ogImageUrl(await getLatestCover()) || FALLBACK_OG
+  return {
+    title:       { absolute: PAGE_TITLE },
+    description: PAGE_DESC,
+    alternates: {
+      canonical: `${BASE_URL}/blog`,
+      types: { 'application/rss+xml': `${BASE_URL}/blog/rss.xml` },
+    },
+    openGraph: {
+      title: PAGE_TITLE_OG, description: PAGE_DESC, url: `${BASE_URL}/blog`,
+      siteName: 'Denny Angelow', locale: 'bg_BG', type: 'website',
+      images: [{ url: og, alt: PAGE_TITLE_OG }],
+    },
+    twitter: { card: 'summary_large_image', title: PAGE_TITLE_OG, description: PAGE_DESC, images: [og] },
+    robots: { index: true, follow: true },
+  }
 }
 
 async function getCategories(): Promise<BlogCategory[]> {
@@ -69,14 +99,15 @@ async function getCategories(): Promise<BlogCategory[]> {
 // ✅ ЛЕКА заявка — само колоните, нужни за картите в списъка. 'content' НЕ се тегли.
 async function getPublishedPosts(): Promise<BlogListPost[]> {
   try {
+    const LIGHT = 'id, slug, title, excerpt, cover_image_url, cover_image_alt, category, published_at, updated_at, reading_time_minutes'
     const { data, error } = await supabaseAdmin
       .from('blog_posts')
-      .select('id, slug, title, excerpt, cover_image_url, cover_image_alt, category, published_at, updated_at, reading_time_minutes')
+      .select(LIGHT)
       .eq('active', true)
       .eq('status', 'published')
       .order('published_at', { ascending: false })
     if (error) throw error
-    return data || []
+    return (data as unknown as BlogListPost[]) || []
   } catch (err) {
     console.error('[blog/page] getPublishedPosts:', err)
     return []
@@ -100,7 +131,7 @@ export default async function BlogListPage() {
       headline:       p.title,
       url:            `${BASE_URL}/blog/${p.slug}`,
       datePublished:  p.published_at,
-      dateModified:   p.updated_at,
+      dateModified:   p.updated_at || p.published_at,
     })),
   }
 

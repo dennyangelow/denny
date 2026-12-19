@@ -1,4 +1,5 @@
-// app/layout.tsx — v6
+// app/layout.tsx — v7
+// ✅ v7: <HashScroll /> — оправя линковете към котви (/#ginegar, /#faq, /#atlas...), които отвеждаха на грешно място.
 // ✅ v6: (1) JSON-LD през lib/jsonld.ts (escape на '<'); (2) махнати дублиращите се
 //    <meta charSet>, <meta viewport> и <meta robots> — Next.js ги генерира сам (metadata.robots
 //    по-горе + автоматичен viewport) и в HTML-а излизаха по два пъти; (3) priceCurrency BGN→EUR.
@@ -44,6 +45,7 @@ import { DM_Sans, Cormorant_Garamond } from 'next/font/google'
 import { PageViewTracker }    from '@/components/analytics/PageViewTracker'
 import { GoogleAnalytics }    from '@/components/analytics/GoogleAnalytics'
 import { AffiliatePreloader } from '@/components/AffiliatePreloader'
+import { HashScroll } from '@/components/client/HashScroll'
 import { jsonLd } from '@/lib/jsonld'
 
 const BASE_URL = 'https://dennyangelow.com'
@@ -441,6 +443,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <PageViewTracker />
         </Suspense>
         <AffiliatePreloader />
+        <HashScroll />
         {/* ✅ ФИКС (Accessibility — "Document does not have a main landmark"):
             преди {children} влизаше директно в <body> без landmark таг —
             screen reader потребителите нямат бърз начин да "прескочат" до

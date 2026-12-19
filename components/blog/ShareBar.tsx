@@ -1,5 +1,8 @@
 'use client'
-// components/blog/ShareBar.tsx — v2
+// components/blog/ShareBar.tsx — v3
+// ✅ v3: на устройства с Web Share API (почти всички телефони) първият бутон отваря системното меню за
+//    споделяне (Viber, Messenger, SMS, WhatsApp...) — не само 3-те фиксирани мрежи. Появява се САМО след
+//    mount (без hydration mismatch); десктопът остава с досегашните бутони.
 // ✅ ПРОМЯНА спрямо v1:
 //   ФИКС: Viber линкът сочеше към https://viber.im/forward?... — това НЕ е
 //   реален публичен endpoint (Viber никога не е имал официален web-share
@@ -11,7 +14,7 @@
 //   случаят с wa.me по принцип — очаква инсталиран WhatsApp), но поне
 //   реално отваря нещо вместо 404 грешка.
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 
 interface Props {
   url:   string
@@ -49,6 +52,14 @@ function LinkIcon() {
     </svg>
   )
 }
+function ShareIcon() {
+  return (
+    <svg width={ICON_SIZE} height={ICON_SIZE} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="18" cy="5" r="3" /><circle cx="6" cy="12" r="3" /><circle cx="18" cy="19" r="3" />
+      <path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4" />
+    </svg>
+  )
+}
 function CheckIcon() {
   return (
     <svg width={ICON_SIZE} height={ICON_SIZE} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -59,8 +70,14 @@ function CheckIcon() {
 
 export function ShareBar({ url, title }: Props) {
   const [copied, setCopied] = useState(false)
+  const [canShare, setCanShare] = useState(false)
+  useEffect(() => { setCanShare(typeof navigator !== 'undefined' && typeof navigator.share === 'function') }, [])
   const shareText = encodeURIComponent(title)
   const shareUrl  = encodeURIComponent(url)
+
+  const nativeShare = async () => {
+    try { await navigator.share({ title, url }) } catch { /* затворено от потребителя — не е грешка */ }
+  }
 
   const copyLink = async () => {
     try {
@@ -76,6 +93,11 @@ export function ShareBar({ url, title }: Props) {
     <div className="bp-share">
       <span className="bp-share-label">Сподели тази статия</span>
       <div className="bp-share-row">
+        {canShare && (
+          <button type="button" className="bp-share-btn" onClick={nativeShare} aria-label="Сподели">
+            <ShareIcon />
+          </button>
+        )}
         <a className="bp-share-btn bp-share-btn--fb" href={`https://www.facebook.com/sharer/sharer.php?u=${shareUrl}`} target="_blank" rel="noopener" aria-label="Сподели във Facebook">
           <FacebookIcon />
         </a>

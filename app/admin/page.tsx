@@ -1,5 +1,7 @@
 'use client'
-// app/admin/page.tsx — v10
+// app/admin/page.tsx — v11
+// ✅ v11: пълният списък с leads се тегли само при отваряне на таб Email (loadFullLeads от
+//    useAdminData v22); таблото ползва лек списък. Settings брои абонатите от stats.leads.
 // ✅ v10: (1) useAutoMarkAdminDevice() — при влизане в админа устройството се маркира като "мое"
 //    (посещенията му не влизат в статистиките); (2) карта <InternalDeviceCard /> в таб Настройки.
 //    Виж app/admin/components/InternalDeviceCard.tsx.
@@ -118,7 +120,7 @@ export default function AdminPage() {
   const [viewCustomerPhone, setViewCustomerPhone] = useState<string | null>(null)
 
   const {
-    orders, setOrders, leads, analytics, pageViews, stats,
+    orders, setOrders, leads, leadsFull, loadFullLeads, analytics, pageViews, stats,
     loading, error, fetchAll,
     updateOrderStatus, updatePaymentStatus,
   } = useAdminData()
@@ -133,6 +135,9 @@ export default function AdminPage() {
 
   // Close mobile sidebar on tab change
   useEffect(() => { setMobileOpen(false) }, [tab])
+
+  // ✅ v11: пълните leads — само когато са нужни
+  useEffect(() => { if (tab === 'email') loadFullLeads() }, [tab, loadFullLeads])
 
   const handleViewOrder = useCallback((o: Order) => {
     setViewOrder(o)
@@ -190,7 +195,9 @@ export default function AdminPage() {
 
           {/* ✅ ФИКС: без `as string` кастa — 'email' вече е част от TabId
               директно от lib/constants.ts NAV_ITEMS. */}
-          {tab === 'email'        && <EmailTab leads={leads} />}
+          {tab === 'email' && (leadsFull
+            ? <EmailTab leads={leads} />
+            : <p style={{ padding: 28, color: '#6b7280', fontSize: 14 }}>Зарежда контактите…</p>)}
           {tab === 'content'      && <ContentTab />}
           {tab === 'blog'         && <BlogTab />}
           {tab === 'marketing'    && <MarketingTab />}
@@ -201,7 +208,7 @@ export default function AdminPage() {
           {tab === 'settings' && (
             <>
               <InternalDeviceCard />
-              <SettingsTab ordersCount={orders.length} leadsCount={leads.length} />
+              <SettingsTab ordersCount={orders.length} leadsCount={stats.leads} />
             </>
           )}
         </main>

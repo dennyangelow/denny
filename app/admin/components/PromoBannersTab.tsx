@@ -1,5 +1,7 @@
 'use client'
-// app/admin/components/PromoBannersTab.tsx
+// app/admin/components/PromoBannersTab.tsx — v2
+// ✅ v2: (1) del/toggleActive/load вече проверяват res.ok (преди показваха "Изтрито" и при грешка);
+//    (2) датите в полетата са в локално време (преди .slice(0,16) на UTC показваше с 2-3 ч разлика).
 // Управление на промо банери — временни или постоянни промо съобщения
 
 import { useState, useEffect } from 'react'
@@ -39,6 +41,14 @@ const PRESET_PROMOS = [
   { label: '🚚 Безплатна доставка', icon: '🚚', color: '#0369a1', message: 'Безплатна доставка при поръчка над **[СУМА] €** — само до [ДАТА]!' },
   { label: '⚡ Flash sale', icon: '⚡', color: '#dc2626', message: '**Flash Sale** — [X]% отстъпка на всички продукти само днес! Използвай код **[КОД]**.' },
 ]
+
+function toLocalInput(iso: string | null): string {
+  if (!iso) return ''
+  const d = new Date(iso)
+  if (isNaN(d.getTime())) return ''
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`
+}
 
 function Modal({ onClose, title, children }: { onClose: () => void; title: string; children: React.ReactNode }) {
   return (
@@ -94,6 +104,7 @@ export function PromoBannersTab() {
     setLoading(true)
     try {
       const res = await fetch('/api/promo-banners?all=true')
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
       const { banners } = await res.json()
       setItems(banners || [])
     } catch { toast.error('Грешка при зареждане') }
@@ -129,7 +140,8 @@ export function PromoBannersTab() {
   const del = async (id: string) => {
     if (!confirm('Изтрий този банер?')) return
     try {
-      await fetch(`/api/promo-banners/${id}`, { method: 'DELETE' })
+      const res = await fetch(`/api/promo-banners/${id}`, { method: 'DELETE' })
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
       toast.success('Изтрито')
       setItems(prev => prev.filter(b => b.id !== id))
     } catch { toast.error('Грешка') }
@@ -137,11 +149,12 @@ export function PromoBannersTab() {
 
   const toggleActive = async (item: PromoBanner) => {
     try {
-      await fetch(`/api/promo-banners/${item.id}`, {
+      const res = await fetch(`/api/promo-banners/${item.id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ active: !item.active }),
       })
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
       setItems(prev => prev.map(b => b.id === item.id ? { ...b, active: !b.active } : b))
       toast.success(item.active ? 'Банерът е скрит' : '✓ Банерът е активиран')
     } catch { toast.error('Грешка') }
@@ -367,13 +380,13 @@ export function PromoBannersTab() {
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
               <div>
                 <label style={{ fontSize: 12, fontWeight: 700, color: '#374151', display: 'block', marginBottom: 5 }}>Начална дата (незадълж.)</label>
-                <input type="datetime-local" value={editing.starts_at ? editing.starts_at.slice(0, 16) : ''}
+                <input type="datetime-local" value={toLocalInput(editing.starts_at)}
                   onChange={e => set('starts_at', e.target.value ? new Date(e.target.value).toISOString() : null)}
                   style={inp} />
               </div>
               <div>
                 <label style={{ fontSize: 12, fontWeight: 700, color: '#374151', display: 'block', marginBottom: 5 }}>Крайна дата (незадълж.)</label>
-                <input type="datetime-local" value={editing.ends_at ? editing.ends_at.slice(0, 16) : ''}
+                <input type="datetime-local" value={toLocalInput(editing.ends_at)}
                   onChange={e => set('ends_at', e.target.value ? new Date(e.target.value).toISOString() : null)}
                   style={inp} />
                 <div style={{ fontSize: 11, color: '#9ca3af', marginTop: 3 }}>Остави празно за без краен срок</div>

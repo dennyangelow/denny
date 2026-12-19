@@ -1,5 +1,7 @@
 'use client'
-// app/admin/components/LeadsTab.tsx — v14
+// app/admin/components/LeadsTab.tsx — v15
+// ✅ v15: (1) след "Отпиши" редът веднага става "Отписан" (преди оставаше "Активен" до презареждане);
+//    (2) графиката "Нови абонати" брои по БГ дати — leads между 00:00 и 02:00/03:00 БГ не се броят за "вчера".
 // ✅ v14: (1) броят в broadcast прозореца за таг се смята по тага, а не по текущите
 //    филтри/търсене (преди показваше грешно число); (2) прозорецът не може да се
 //    затвори, докато тече изпращането.
@@ -30,6 +32,7 @@
 import { useState, useMemo, useCallback, useEffect, Fragment } from 'react'
 import type { Lead } from '@/lib/supabase'
 import { toast } from '@/components/ui/Toast'
+import { toBulgarianDateStr } from './rangeUtils'
 
 const PAGE_SIZE = 25
 
@@ -92,6 +95,8 @@ export function LeadsTab({ leads, onSyncStateChange }: Props) {
   // ✅ v13 — оптимистичен overlay за tag редакции (виж getTags/addTag/removeTag долу)
   const [tagOverrides,  setTagOverrides]  = useState<Record<string, string[]>>({})
   const [tagInput,      setTagInput]      = useState<Record<string, string>>({})
+  // ✅ v15 — локално отписани (за да се вижда веднага)
+  const [unsubIds,      setUnsubIds]      = useState<Set<string>>(new Set())
 
   useEffect(() => {
     const check = () => setIsMobile(window.innerWidth < 768)
@@ -117,8 +122,9 @@ export function LeadsTab({ leads, onSyncStateChange }: Props) {
   const uniqueLeads = useMemo(() => {
     const seen = new Map<string, Lead>()
     ;[...leads].reverse().forEach(l => seen.set(l.email, l))
-    return Array.from(seen.values()).reverse()
-  }, [leads])
+    const list = Array.from(seen.values()).reverse()
+    return unsubIds.size ? list.map(l => unsubIds.has(l.id) ? { ...l, subscribed: false } : l) : list
+  }, [leads, unsubIds])
 
   // ✅ v13 — чете редактирания таг-списък, ако има такъв за този lead, иначе оригинала от prop-а
   const getTags = useCallback((l: Lead) => tagOverrides[l.id] ?? (l.tags || []), [tagOverrides])
@@ -146,15 +152,16 @@ export function LeadsTab({ leads, onSyncStateChange }: Props) {
   const growthData = useMemo(() => {
     const counts = Array(30).fill(0)
     // ✅ Ползваме БГ "днес" за сравнение — не UTC
-    const todayBg = new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Sofia' }) // "yyyy-mm-dd"
-    const todayUtcMidnight = new Date(todayBg + 'T00:00:00Z').getTime() // UTC ms на БГ "днес"
+    const DAY = 86400000
+    const todayMid = Date.parse(toBulgarianDateStr() + 'T00:00:00Z') // БГ "днес" като UTC полунощ
 
     leads.forEach(l => {
       const rawTs = (l as any).downloaded_at || l.created_at
       const ts = new Date(rawTs).getTime()
       if (isNaN(ts)) return
-      // ✅ Брой дни назад спрямо БГ полунощ (не UTC полунощ)
-      const d = Math.floor((todayUtcMidnight - ts + 86400000 - 1) / 86400000)
+      // ✅ v15 — дни назад по БГ календарна дата на lead-а
+      const leadMid = Date.parse(toBulgarianDateStr(new Date(ts)) + 'T00:00:00Z')
+      const d = Math.round((todayMid - leadMid) / DAY)
       // d=0 → днес, d=1 → вчера, d=29 → 30 дни назад
       if (d >= 0 && d < 30) {
         const arr = (l as any).naruchnici as string[]|null
@@ -249,6 +256,7 @@ export function LeadsTab({ leads, onSyncStateChange }: Props) {
     try {
       const res = await fetch(`/api/leads/${id}`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({subscribed:false})})
       if (!res.ok) throw new Error('Грешка')
+      setUnsubIds(prev => new Set(prev).add(id))
       toast.success(`${email} е отписан`)
     } catch { toast.error('Грешка при отписване') }
   }, [])

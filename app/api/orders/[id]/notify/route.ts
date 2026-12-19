@@ -1,4 +1,7 @@
-// app/api/orders/[id]/notify/route.ts — v9
+// app/api/orders/[id]/notify/route.ts — v10
+// ✅ v9 → v10: 500 отговорът вече не връща вътрешното съобщение на грешката към
+//    публичния повик (ендпойнтът е публичен). Подробностите остават в логовете.
+//    Нищо друго не е променено.
 // ✅ v8 → v9 (сигурност, потокът за клиента НЕ е променен):
 //   1. force:true вече не е достатъчно за публичен повик. Преди всеки, който знае order id,
 //      можеше да праща force:true и да праща Discord съобщение до лимита на rate limit-а.
@@ -410,6 +413,6 @@ export async function POST(
 
   } catch (error: any) {
     console.error('Discord notify error:', error)
-    return NextResponse.json({ error: error.message }, { status: 500 })
+    return NextResponse.json({ error: 'Грешка при известяването' }, { status: 500 })
   }
 }

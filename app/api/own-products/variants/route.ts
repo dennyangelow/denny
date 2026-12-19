@@ -1,4 +1,6 @@
-// app/api/own-products/variants/route.ts
+// app/api/own-products/variants/route.ts — v2
+// ✅ v2: ревалидира и каталога /produkti (цената на варианта се показва и там);
+//    невалиден JSON → 400.
 // ✅ ПОПРАВКА: POST вече ревалидира и продуктовата страница (/products/[slug]),
 //    не само '/'. Преди: добавяне на нов вариант (нов размер/опаковка) на
 //    продукт не пробиваше 60-секундния ISR кеш на самата продуктова страница —
@@ -40,11 +42,16 @@ async function revalidateOwningProduct(productId: string | undefined | null) {
 }
 
 export async function POST(req: NextRequest) {
-  const body = await req.json()
+  const body = await req.json().catch(() => null)
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return NextResponse.json({ error: 'Невалидна заявка' }, { status: 400 })
+  }
 
   // Авто-изчисляваме price_per_liter
-  if (body.price && body.size_liters) {
-    body.price_per_liter = parseFloat((body.price / body.size_liters).toFixed(4))
+  const price = Number(body.price)
+  const size  = Number(body.size_liters)
+  if (price > 0 && size > 0) {
+    body.price_per_liter = parseFloat((price / size).toFixed(4))
   }
 
   // Никога не пращаме id при insert
@@ -59,6 +66,7 @@ export async function POST(req: NextRequest) {
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
 
   revalidatePath('/')
+  revalidatePath('/produkti')
   await revalidateOwningProduct(data?.product_id)
   return NextResponse.json({ variant: data }, { status: 201 })
 }

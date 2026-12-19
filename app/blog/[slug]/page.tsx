@@ -1,4 +1,19 @@
-// app/blog/[slug]/page.tsx — v7
+// app/blog/[slug]/page.tsx — v8
+// ✅ v8 (спрямо v7):
+//   1) <title> БЕЗ марка „| Denny Angelow“ (решение на собственика) — и за статии, и за хъбове;
+//      fallback-ът на заглавието е чистото post.title (преди добавяше марката).
+//   2) Категория и пост се търсят ПАРАЛЕЛНО (преди: категорията първо, после постът — 2 последователни
+//      заявки при всяко отваряне на статия). И двете са в React cache().
+//   3) Празна категория → noindex (преди: 200 + index с „Скоро тук ще има статии“ — thin content).
+//   4) Хъбът получава long_text (pillar текстът с вътрешните линкове, който досега не се показваше).
+//   5) Свързани статии: общи тагове + същата категория, допълнени от най-новите — вече не е празно
+//      за единствената статия в категория (shema-torene-domati-po-fazi).
+//   6) Fallback наръчник: НЕПРОМЕНЕН — само наръчник, вързан за категорията на статията (naruchnici.category).
+//      Статия без ръчен блок и без наръчник за категорията си НЯМА наръчник (решение на собственика).
+//   7) JSON-LD: headline=title; dateModified=updated_at; wordCount; citation (външните
+//      източници от текста); лого 512×512 (android-chrome); без speakable; FAQ @id=#faq; OG само
+//      с корицата и без измислени размери.
+//   8) Смяна на slug → 301 към новия адрес през таблицата blog_redirects (ако съществува).
 // ✅ v7 (спрямо v6):
 //   1) React cache() върху getCategoryBySlug/getPost — generateMetadata и страницата споделят
 //      ЕДНА заявка към Supabase (преди всяка се изпълняваше по 2 пъти).
@@ -22,14 +37,15 @@
 
 import { cache } from 'react'
 import { Metadata } from 'next'
-import { notFound } from 'next/navigation'
+import { notFound, permanentRedirect } from 'next/navigation'
 import { supabaseAdmin } from '@/lib/supabase'
 import { jsonLd } from '@/lib/jsonld'
 import BlogPostBody from './BlogPostBody'
 import BlogCategoryHub from './BlogCategoryHub'
 import type { BlogPost, BlogProductEmbedBlock, BlogHandbookEmbedBlock, BlogCategory, BlogListPost } from '@/lib/blog'
-import { deriveExcerpt, getAllPostImages, DEFAULT_BLOG_CATEGORIES } from '@/lib/blog'
+import { deriveExcerpt, getAllPostImages, DEFAULT_BLOG_CATEGORIES, postModifiedAt, plainFromRichText, countWords } from '@/lib/blog'
 import { richTextToPlain } from '@/lib/blogRichText'
+import { extractLinks, isExternalHref } from '@/lib/blogChecks'
 
 // ✅ v7: безопасен JSON-LD — '<' се escape-ва, за да не може низ да затвори <script>.
 import type { ResolvedHandbook } from '@/components/blog/BlogHandbookEmbed'
@@ -39,6 +55,37 @@ export const revalidate = 300
 const BASE_URL    = 'https://dennyangelow.com'
 const AUTHOR_NAME = 'Denny Angelow'
 const FALLBACK_OG = `${BASE_URL}/og-image.jpg`
+// ✅ v8: квадратно лого (Google иска ≥112×112, не 1200×630 банер). Файлът е в /public.
+const LOGO_URL    = `${BASE_URL}/android-chrome-512x512.png`
+// ✅ v8: профили на автора (E-E-A-T). ПОПЪЛНИ с реалните линкове (TikTok, Facebook, YouTube...),
+//    напр. ['https://www.tiktok.com/@...', 'https://www.facebook.com/...'] — празен масив = не се добавя.
+const AUTHOR_SAME_AS: string[] = [
+  'https://www.facebook.com/profile.php?id=61569233611193',
+  'https://www.instagram.com/iammyoungmoney/',
+  'https://www.youtube.com/@dennyangelow',
+  'https://www.tiktok.com/@dennyangelow',
+]   // ✅ взети от футъра на сайта
+
+// ✅ v8.1: картинка за споделяне (Facebook/Messenger/Viber/WhatsApp). Корицата е .webp на r2.dev —
+//    някои приложения не показват webp или режат r2.dev домейна. Минаваме я през оптимизатора на
+//    СОБСТВЕНИЯ сайт (/_next/image): crawler-ите, които не искат webp, получават JPEG от dennyangelow.com.
+//    Ако нещо се обърка, смени на false → връща се директният адрес на корицата.
+const OG_VIA_OPTIMIZER = false
+function ogImageUrl(src?: string | null): string | null {
+  if (!src) return null
+  if (src.startsWith('/')) return `${BASE_URL}${src}`
+  if (!/^https:\/\//.test(src)) return null
+  if (!OG_VIA_OPTIMIZER || src.startsWith(BASE_URL)) return src
+  return `${BASE_URL}/_next/image?url=${encodeURIComponent(src)}&w=1200&q=75`
+}
+
+function metaDesc(text: string, max = 160): string {
+  const t = plainFromRichText(text).replace(/\s+/g, ' ').trim()
+  if (t.length <= max) return t
+  const cut = t.slice(0, max - 1)
+  const sp = cut.lastIndexOf(' ')
+  return (sp > max * 0.6 ? cut.slice(0, sp) : cut).trimEnd() + '…'
+}
 
 export interface ResolvedEmbedProduct {
   key:         string
@@ -68,7 +115,7 @@ const getCategoryBySlug = cache(async (slug: string): Promise<BlogCategory | nul
   }
 })
 
-async function getCategoryPosts(categorySlug: string): Promise<BlogListPost[]> {
+const getCategoryPosts = cache(async (categorySlug: string): Promise<BlogListPost[]> => {
   try {
     const { data, error } = await supabaseAdmin
       .from('blog_posts')
@@ -83,7 +130,7 @@ async function getCategoryPosts(categorySlug: string): Promise<BlogListPost[]> {
     console.error('[blog/[slug]/page] getCategoryPosts:', err)
     return []
   }
-}
+})
 
 const getPost = cache(async (slug: string): Promise<BlogPost | null> => {
   try {
@@ -106,20 +153,42 @@ const getPost = cache(async (slug: string): Promise<BlogPost | null> => {
   }
 })
 
+// ✅ v8: тагове + категория, допълнени от най-новите. Лека заявка (без content), до 60 реда.
 async function getRelatedPosts(post: BlogPost): Promise<BlogListPost[]> {
   try {
     const { data } = await supabaseAdmin
       .from('blog_posts')
-      .select('id, slug, title, excerpt, cover_image_url, cover_image_alt, category, published_at, updated_at, reading_time_minutes')
+      .select('id, slug, title, excerpt, cover_image_url, cover_image_alt, category, published_at, updated_at, reading_time_minutes, tags')
       .eq('active', true)
       .eq('status', 'published')
-      .eq('category', post.category || '')
       .neq('slug', post.slug)
       .order('published_at', { ascending: false })
-      .limit(3)
-    return data || []
+      .limit(60)
+    const myTags = new Set((post.tags || []).map(t => String(t).toLowerCase()))
+    const scored = (data || []).map((p: any, idx: number) => {
+      const shared = (Array.isArray(p.tags) ? p.tags : []).filter((t: string) => myTags.has(String(t).toLowerCase())).length
+      const score = shared * 3 + (p.category && p.category === post.category ? 2 : 0)
+      return { p, score, idx }          // idx пази реда „най-нови първо“ при равен резултат
+    })
+    scored.sort((a, b) => b.score - a.score || a.idx - b.idx)
+    return scored.slice(0, 3).map(({ p }) => {
+      const { tags: _t, ...rest } = p
+      return rest as BlogListPost
+    })
   } catch {
     return []
+  }
+}
+
+// ✅ v8: 301 при сменен slug (таблица blog_redirects; ако я няма — тихо се прескача).
+async function getRedirectTarget(slug: string): Promise<string | null> {
+  try {
+    const { data, error } = await supabaseAdmin
+      .from('blog_redirects').select('new_slug').eq('old_slug', slug).maybeSingle()
+    if (error) return null
+    return data?.new_slug && data.new_slug !== slug ? String(data.new_slug) : null
+  } catch {
+    return null
   }
 }
 
@@ -217,19 +286,21 @@ function mapRow(h: any): ResolvedHandbook {
 //    вгради ръчно.
 async function resolveFallbackHandbook(post: BlogPost): Promise<ResolvedHandbook | null> {
   const hasManualEmbed = post.content.some(b => b.type === 'handbook_embed')
-  if (hasManualEmbed || !post.category) return null
+  if (hasManualEmbed) return null
 
   try {
-    const { data, error } = await supabaseAdmin
-      .from('naruchnici')
-      .select('*')
-      .eq('category', post.category)
-      .eq('active', true)
-      .order('sort_order', { ascending: true })
-      .limit(1)
-      .maybeSingle()
-    if (error) throw error
-    return data ? mapRow(data) : null
+    // 1) наръчник, свързан с категорията на статията
+    if (post.category) {
+      const { data, error } = await supabaseAdmin
+        .from('naruchnici').select('*')
+        .eq('category', post.category).eq('active', true)
+        .order('sort_order', { ascending: true }).limit(1).maybeSingle()
+      if (error) throw error
+      if (data) return mapRow(data)
+    }
+
+    // Няма наръчник за тази категория → не показваме нищо (наръчник се слага само там, където е ръчно добавен)
+    return null
   } catch (err) {
     console.error('[blog/[slug]/page] resolveFallbackHandbook:', err)
     return null
@@ -266,44 +337,52 @@ export async function generateMetadata(
 ): Promise<Metadata> {
   const { slug } = await params
 
-  const category = await getCategoryBySlug(slug)
+  // ✅ v8: паралелно (и двете са в cache() → страницата не ги повтаря)
+  const [category, post] = await Promise.all([getCategoryBySlug(slug), getPost(slug)])
+
   if (category) {
-    const title       = `${category.label} — Блог | Denny Angelow`
-    const description = category.intro_text || `Статии за ${category.label} от Denny Angelow.`
+    const catPosts    = await getCategoryPosts(category.slug)
+    const title       = `${category.label} — Блог`            // ✅ без марка
+    const description = metaDesc(category.intro_text || `Статии за ${category.label} от Denny Angelow.`, 160)
     const canonicalUrl = `${BASE_URL}/blog/${category.slug}`
+    const indexable = catPosts.length > 0                       // ✅ празна категория → noindex
+    // ✅ v8.1: картинка = корицата на най-новата статия в категорията (вместо липсващия /og-image.jpg)
+    const hubImg = ogImageUrl(catPosts[0]?.cover_image_url) || FALLBACK_OG
     return {
       title: { absolute: title },
       description,
       alternates: { canonical: canonicalUrl },
       openGraph: {
         title, description, url: canonicalUrl, siteName: 'Denny Angelow', locale: 'bg_BG', type: 'website',
-        images: [{ url: FALLBACK_OG, width: 1200, height: 630, alt: title }],
+        images: [{ url: hubImg, alt: title }],
       },
-      twitter: { card: 'summary_large_image', title, description, images: [FALLBACK_OG] },
-      robots: { index: true, follow: true },
+      twitter: { card: 'summary_large_image', title, description, images: [hubImg] },
+      robots: { index: indexable, follow: true },
     }
   }
 
-  const post = await getPost(slug)
-  if (!post) return { title: 'Статията не е намерена' }
+  if (!post) return { title: { absolute: 'Статията не е намерена' }, robots: { index: false, follow: false } }
 
-  const title       = post.seo_title || `${post.title} | Denny Angelow`
-  const description = post.seo_description || deriveExcerpt(post, 160)
+  const title       = (post.seo_title || post.title).trim()      // ✅ без марка
+  const description = metaDesc(post.seo_description || deriveExcerpt(post, 160), 165)
   const canonicalUrl = post.canonical_url || `${BASE_URL}/blog/${post.slug}`
   const images       = getAllPostImages(post)
-  const ogImage       = images[0]?.url || FALLBACK_OG
+  const ogImage       = ogImageUrl(images[0]?.url) || FALLBACK_OG
 
   return {
     title: { absolute: title },
     description,
-    keywords: [post.title, ...(post.tags || []), 'Denny Angelow', 'агро съвети'].filter(Boolean) as string[],
-    alternates: { canonical: canonicalUrl, languages: { 'bg-BG': canonicalUrl } },
+    keywords: [post.title, ...(post.tags || [])].filter(Boolean) as string[],
+    alternates: { canonical: canonicalUrl },
     openGraph: {
       title, description, url: canonicalUrl, siteName: 'Denny Angelow', locale: 'bg_BG', type: 'article',
-      images: images.length > 0 ? images.map(img => ({ url: img.url, width: 1200, height: 630, alt: img.alt })) : [{ url: ogImage, width: 1200, height: 630, alt: post.title }],
+      // ✅ v8: само корицата, без измислени 1200×630 за всяка снимка от галерията
+      images: [{ url: ogImage, alt: images[0]?.alt || post.title }],
       publishedTime: post.published_at,
-      modifiedTime: post.updated_at,
+      modifiedTime: postModifiedAt(post),
       authors: [post.author_name || AUTHOR_NAME],
+      section: post.category || undefined,
+      tags: post.tags || undefined,
     },
     twitter: { card: 'summary_large_image', title, description, images: [ogImage], creator: '@dennyangelow' },
     robots: { index: true, follow: true, googleBot: { index: true, follow: true, 'max-snippet': -1, 'max-image-preview': 'large', 'max-video-preview': -1 } },
@@ -313,7 +392,8 @@ export async function generateMetadata(
 export default async function BlogSlugPage({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params
 
-  const category = await getCategoryBySlug(slug)
+  const [category, post] = await Promise.all([getCategoryBySlug(slug), getPost(slug)])
+
   if (category) {
     const posts = await getCategoryPosts(category.slug)
     const canonicalUrl = `${BASE_URL}/blog/${category.slug}`
@@ -322,7 +402,7 @@ export default async function BlogSlugPage({ params }: { params: Promise<{ slug:
       '@context': 'https://schema.org',
       '@type':    'CollectionPage',
       name:        `${category.label} — Блог`,
-      description: category.intro_text || `Статии за ${category.label}`,
+      description: plainFromRichText(category.intro_text || `Статии за ${category.label}`),
       url:          canonicalUrl,
       inLanguage:  'bg-BG',
       hasPart: posts.map(p => ({
@@ -351,8 +431,12 @@ export default async function BlogSlugPage({ params }: { params: Promise<{ slug:
     )
   }
 
-  const post = await getPost(slug)
-  if (!post) notFound()
+  if (!post) {
+    // ✅ v8: стар адрес след смяна на slug → 301 към новия
+    const target = await getRedirectTarget(slug)
+    if (target) permanentRedirect(`/blog/${target}`)
+    notFound()
+  }
 
   const [related, resolvedProducts, resolvedHandbooks, fallbackHandbook, categories] = await Promise.all([
     getRelatedPosts(post),
@@ -365,33 +449,44 @@ export default async function BlogSlugPage({ params }: { params: Promise<{ slug:
   const canonicalUrl = post.canonical_url || `${BASE_URL}/blog/${post.slug}`
   const images        = getAllPostImages(post)
   const ogImage        = images[0]?.url || FALLBACK_OG
+  const modifiedAt     = postModifiedAt(post)
+
+  // ✅ v8: брой думи + външните източници от текста (Google вижда, че статията се позовава на справки)
+  const wordCount = countWords(post.content)
+  const citations = Array.from(new Set(extractLinks(post.content).filter(isExternalHref))).slice(0, 12)
+
+  const authorNode: Record<string, unknown> = {
+    '@type': 'Person', name: post.author_name || AUTHOR_NAME, url: BASE_URL, jobTitle: 'Агро Консултант',
+  }
+  if (AUTHOR_SAME_AS.length > 0) authorNode.sameAs = AUTHOR_SAME_AS
 
   const articleSchema = {
     '@context':   'https://schema.org',
     '@type':      'BlogPosting',
-    headline:      post.seo_title || post.title,
-    description:   post.seo_description || deriveExcerpt(post, 160),
+    headline:      post.title.slice(0, 110),
+    description:   metaDesc(post.seo_description || deriveExcerpt(post, 160), 165),
     image:         images.length > 0 ? images.map(img => img.url) : ogImage,
     url:           canonicalUrl,
     datePublished: post.published_at || post.created_at,
-    dateModified:  post.updated_at || post.published_at,
-    speakable: { '@type': 'SpeakableSpecification', cssSelector: ['h1', '.bp-content p:first-of-type'] },
-    author: { '@type': 'Person', name: post.author_name || AUTHOR_NAME, url: BASE_URL, jobTitle: 'Агро Консултант' },
+    dateModified:  modifiedAt,
+    wordCount,
+    author: authorNode,
     publisher: {
       '@type': 'Organization', name: AUTHOR_NAME, url: BASE_URL,
-      logo: { '@type': 'ImageObject', url: `${BASE_URL}/og-image.jpg`, width: 1200, height: 630 },
+      logo: { '@type': 'ImageObject', url: LOGO_URL, width: 512, height: 512 },
     },
     mainEntityOfPage: { '@type': 'WebPage', '@id': canonicalUrl },
     articleSection: post.category,
     keywords: (post.tags || []).join(', '),
     inLanguage: 'bg-BG',
+    ...(citations.length > 0 ? { citation: citations.map(url => ({ '@type': 'CreativeWork', url })) } : {}),
   }
 
   const faqBlocks = post.content.filter(b => b.type === 'faq') as { type: 'faq'; items: { q: string; a: string }[] }[]
   const allFaqItems = faqBlocks.flatMap(b => b.items).filter(i => i.q?.trim() && i.a?.trim())
   const faqSchema = allFaqItems.length > 0 ? {
-    '@context': 'https://schema.org', '@type': 'FAQPage', '@id': canonicalUrl, url: canonicalUrl,
-    mainEntity: allFaqItems.map(i => ({ '@type': 'Question', name: i.q.trim(), acceptedAnswer: { '@type': 'Answer', text: richTextToPlain(i.a.trim()) } })),
+    '@context': 'https://schema.org', '@type': 'FAQPage', '@id': `${canonicalUrl}#faq`, url: canonicalUrl,
+    mainEntity: allFaqItems.map(i => ({ '@type': 'Question', name: richTextToPlain(i.q.trim()), acceptedAnswer: { '@type': 'Answer', text: richTextToPlain(i.a.trim()) } })),
   } : null
 
   const breadcrumbSchema = {

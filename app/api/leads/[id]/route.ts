@@ -1,4 +1,14 @@
-// ФАЙЛ: app/api/leads/[id]/route.ts — v4
+// ФАЙЛ: app/api/leads/[id]/route.ts — v6
+//
+// ПОПРАВКИ v6: PATCH/DELETE/GET изискват админ и тук (defense-in-depth — преди разчитаха само на middleware).
+//   Други промени няма.
+//
+// ПОПРАВКИ v5 (спрямо v4) — поверителност:
+//   ✅ MERGE вече НЕ връща отписан човек в абонатите. Преди: subscribed =
+//      existing || current — ако единият запис е бил отписан (false), а другият
+//      абониран (true), обединеният ставаше true и човекът пак получаваше писма.
+//      Сега е абониран само ако НИКОЙ от двата записа не е отписан.
+//
 //
 // ПОПРАВКИ v4 (спрямо v3) — Фаза 1, тагове от админ панела:
 //   ✅ 'tags' добавено в ALLOWED whitelist-а — преди LeadsTab.tsx можеше
@@ -41,12 +51,16 @@
 
 import { NextRequest, NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabase'
+import { isAdminRequest } from '@/lib/admin-guard'
 
 // ── PATCH: Частично обновяване на lead ────────────────────────────────────────
 export async function PATCH(
   req: NextRequest,
   { params }: { params: { id: string } }
 ) {
+  if (!(await isAdminRequest(req))) {
+    return NextResponse.json({ error: 'Неоторизиран достъп' }, { status: 401 })
+  }
   const { id } = params
 
   if (!id) {
@@ -158,7 +172,7 @@ export async function PATCH(
             naruchnici: mergedSlugs.length > 0 ? mergedSlugs : existingSlugs,
             tags:       mergedTags.length > 0 ? mergedTags : existingTags,
             created_at: mergedCreatedAt,
-            subscribed: existingLead.subscribed || currentLead.subscribed,
+            subscribed: existingLead.subscribed !== false && currentLead.subscribed !== false,
             updated_at: now,
           })
           .eq('id', existingLead.id)
@@ -226,6 +240,9 @@ export async function DELETE(
   req: NextRequest,
   { params }: { params: { id: string } }
 ) {
+  if (!(await isAdminRequest(req))) {
+    return NextResponse.json({ error: 'Неоторизиран достъп' }, { status: 401 })
+  }
   const { id } = params
 
   if (!id) {
@@ -250,6 +267,9 @@ export async function GET(
   req: NextRequest,
   { params }: { params: { id: string } }
 ) {
+  if (!(await isAdminRequest(req))) {
+    return NextResponse.json({ error: 'Неоторизиран достъп' }, { status: 401 })
+  }
   const { id } = params
 
   const { data, error } = await supabaseAdmin

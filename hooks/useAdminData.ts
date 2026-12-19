@@ -1,22 +1,34 @@
 'use client'
-// hooks/useAdminData.ts — v19
-// ✅ v19 спрямо v17 (+ включва v18):
-//   1. СТАТИСТИКИТЕ СЕ СМЯТАТ ОТ ПОРЪЧКИТЕ В ПАМЕТТА (useMemo), а не веднъж при зареждане.
-//      Преди: след изтриване/смяна на статус на поръчка (OrdersTab → setOrders) приход, брой
-//      поръчки и значката "нови" в менюто оставаха стари до следващия рефреш (до 2 мин).
-//   2. НЕ СЕ ЗАНУЛЯВАТ ДАННИ ПРИ ГРЕШКА. Преди един неуспешен рефреш (интернет, 500) слагаше
-//      поръчките на [] → таблото внезапно показваше 0. Сега при неуспех остава последното
-//      добро състояние и се показва предупреждение.
-//   3. Без застъпващи се заявки (интервал + "Обнови" едновременно) и без setState след unmount.
-//   4. Авто-рефрешът спира, когато табът е скрит, и се догонва при връщане в него.
-//   5. Leads (над 2 500 реда, 6 заявки) се теглят при зареждане и после на 10 мин, не на 2 мин.
-//   6. Периодите са точно 7/30 дни ВКЛЮЧИТЕЛНО днес (бяха 8/31) — както rangeUtils v5.
-//   7. Конверсията брои само неотказани поръчки (както Dashboard/Analytics).
-//   8. Нови полета (добавени, нищо не е махнато): warnings, lastUpdated.
-//   9. Бързо форматиране на дати (един Intl.DateTimeFormat вместо toLocaleDateString на всеки ред).
-//   fetchAll остава без аргументи — page.tsx го подава директно на onClick (получава event).
+// hooks/useAdminData.ts — v22
+// ✅ v22 спрямо v21 — ПО-МАЛКО ТРАФИК:
+//   1. Таблото тегли ЛЕК списък с leads (id, email, created_at, subscribed ≈ 260 KB вместо 1,6 MB) —
+//      достатъчен за "Нови абонати" и броя. Пълният списък се зарежда САМО при отваряне на таб Email:
+//      loadFullLeads() (вика се от app/admin/page.tsx v11). Нови полета: leadsFull, leadsFullLoading.
+//   2. Авто-рефрешът е на 5 мин (беше 2) — безплатните планове имат лимит на трафик/CPU.
+//   Изисква leads/route.ts v27 (иначе ?lean=1 се игнорира и работи като преди).
 //
-// ✅ v17: PageViewStats.last365Unique · v16: пагинирани поръчки · v15: topPages90/365
+// v21:
+// ✅ v21 спрямо v20 — още по-бързо първо отваряне (работи с orders/route.ts v14 и leads/route.ts v26):
+//   1. ДВУФАЗНИ ПОРЪЧКИ: първо лек списък (/api/orders?lean=1 — без артикулите), таблото се отключва от него;
+//      после на заден план идва пълният списък с артикулите и го заменя (Поръчки таб).
+//   2. ДВУФАЗНИ LEADS: първо само броят (/api/leads?count_only=1 — 1 малка заявка), после пълният списък.
+//      stats.leads показва броя веднага. Ново поле: leadsTotal.
+//   Ако сървърните файлове още са стари, лекият режим просто се игнорира и всичко работи както във v20.
+//
+// v20:
+// ✅ v20 спрямо v19 — БЪРЗО ЗАРЕЖДАНЕ (таблото вече не чака най-бавната заявка):
+//   1. ПРОГРЕСИВНО ЗАРЕЖДАНЕ: setLoading(false) веднага щом дойдат поръчките.
+//      Leads / афилиейт / посещения се дозареждат на заден план и пълнят състоянието щом пристигнат.
+//   2. ПАРАЛЕЛНА ПАГИНАЦИЯ: след първата страница (дава total) останалите се теглят едновременно,
+//      а не една след друга (leads: 6 последователни заявки → 1 + 5 паралелни).
+//   3. TIMEOUT 30с на всяка заявка + 1 автоматичен повторен опит за афилиейт кликове и посещения
+//      (прекъсващите грешки/студена компилация в dev вече не оставят pageViews = null).
+//   4. ДИАГНОСТИКА: console.log('[useAdminData] timings', ...) — колко ms е отнела всяка заявка.
+//   5. Ново поле: pageViewsLoading (за да не се показва "не се зареждат" докато още тече).
+//   Всичко останало (stats, warnings, lastUpdated, fetchAll, setOrders...) е непроменено.
+//
+// ✅ v19: статистики в useMemo, без зануляване при грешка, без застъпващи се заявки,
+//   авто-рефреш само при видим таб, leads на 10 мин, периоди 7/30 включително днес.
 
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react'
 import type { Order, Lead, AffiliateAnalytics } from '@/lib/supabase'
@@ -94,48 +106,84 @@ export interface PageViewStats {
 }
 
 // ── Помощни заявки ───────────────────────────────────────────────────────────
+const REQUEST_TIMEOUT_MS = 30_000
+
 // Хвърля грешка със СЪРВЪРНОТО съобщение (напр. "функцията page_view_stats липсва"),
-// за да се вижда истинската причина, а не само "null".
-async function getJson<T>(url: string, label: string): Promise<T> {
-  const r = await fetch(url, { cache: 'no-store' })
-  if (!r.ok) {
-    let detail = ''
-    try { const e = await r.json(); detail = e?.detail || e?.error || '' } catch {}
-    throw new Error(`${label}: ${r.status}${detail ? ' — ' + detail : ''}`)
+// за да се вижда истинската причина, а не само "null". Има timeout.
+async function getJson<T>(url: string, label: string, timeoutMs = REQUEST_TIMEOUT_MS): Promise<T> {
+  const ctrl  = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs)
+  try {
+    const r = await fetch(url, { cache: 'no-store', signal: ctrl.signal })
+    if (!r.ok) {
+      let detail = ''
+      try { const e = await r.json(); detail = e?.detail || e?.error || '' } catch {}
+      throw new Error(`${label}: ${r.status}${detail ? ' — ' + detail : ''}`)
+    }
+    return (await r.json()) as T
+  } catch (err: unknown) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw new Error(`${label}: изтече времето (${Math.round(timeoutMs / 1000)}с)`)
+    }
+    throw err
+  } finally {
+    clearTimeout(timer)
   }
-  return r.json() as Promise<T>
+}
+
+// Повтаря заявката веднъж при грешка (прекъсващи 500/timeout, студена компилация в dev).
+async function withRetry<T>(fn: () => Promise<T>, tries = 2): Promise<T> {
+  let lastErr: unknown
+  for (let i = 0; i < tries; i++) {
+    try { return await fn() } catch (e) {
+      lastErr = e
+      if (i < tries - 1) await new Promise(res => setTimeout(res, 800))
+    }
+  }
+  throw lastErr
+}
+
+// Тегли всички страници: първата дава total, останалите вървят ПАРАЛЕЛНО.
+async function fetchAllPaged<T>(
+  baseUrl: string, key: string, pageSize: number, maxPages: number, label: string,
+): Promise<T[]> {
+  type Resp = Record<string, unknown> & { total?: number }
+  const sep = baseUrl.includes('?') ? '&' : '?'
+  const url = (page: number) => `${baseUrl}${sep}limit=${pageSize}&page=${page}`
+
+  const first = await getJson<Resp>(url(1), label)
+  const firstBatch = ((first[key] as T[] | undefined) || [])
+  if (firstBatch.length < pageSize) return firstBatch
+
+  if (first.total != null) {
+    const pages = Math.min(maxPages, Math.ceil(first.total / pageSize))
+    if (pages <= 1) return firstBatch
+    const rest = await Promise.all(
+      Array.from({ length: pages - 1 }, (_, i) => getJson<Resp>(url(i + 2), label)),
+    )
+    return rest.reduce<T[]>((acc, r) => acc.concat((r[key] as T[] | undefined) || []), firstBatch)
+  }
+
+  // Fallback: route-ът не връща total → последователно
+  let all = firstBatch
+  for (let page = 2; page <= maxPages; page++) {
+    const data  = await getJson<Resp>(url(page), label)
+    const batch = (data[key] as T[] | undefined) || []
+    all = all.concat(batch)
+    if (batch.length < pageSize) break
+  }
+  return all
 }
 
 // Зарежда ВСИЧКИ leads (Supabase връща най-много 1000 реда на заявка → пагинация).
-async function fetchAllLeads(): Promise<Lead[]> {
-  const PAGE_SIZE = 500
-  let all: Lead[] = []
-  for (let page = 1; page <= 20; page++) {           // safety: до 10 000 leads
-    const data = await getJson<{ leads?: Lead[]; total?: number }>(`/api/leads?limit=${PAGE_SIZE}&page=${page}`, 'leads')
-    const batch = data.leads || []
-    all = all.concat(batch)
-    if (batch.length < PAGE_SIZE) break
-    if (data.total != null && all.length >= data.total) break
-  }
-  return all
-}
-
+const fetchAllLeads  = () => fetchAllPaged<Lead>('/api/leads',   'leads',  500,  20, 'leads')
+// Лек вариант (само id, email, created_at, subscribed) за таблото
+const fetchLeanLeads = () => fetchAllPaged<Lead>('/api/leads?lean=1', 'leads', 1000, 20, 'leads (лек)')
 // Зарежда ВСИЧКИ поръчки (route-ът кепва limit на 1000 → пагинация).
-async function fetchAllOrders(): Promise<Order[]> {
-  const PAGE_SIZE = 1000
-  let all: Order[] = []
-  for (let page = 1; page <= 50; page++) {           // safety: до 50 000 поръчки
-    const data = await getJson<{ orders?: Order[]; total?: number }>(`/api/orders?limit=${PAGE_SIZE}&page=${page}`, 'orders')
-    const batch = data.orders || []
-    all = all.concat(batch)
-    if (batch.length < PAGE_SIZE) break
-    if (data.total != null && all.length >= data.total) break
-  }
-  return all
-}
+const fetchAllOrders = () => fetchAllPaged<Order>('/api/orders', 'orders', 1000, 50, 'orders')
 
 // ── Статистики, изчислени от текущите данни ──────────────────────────────────
-export function computeAdminStats(orders: Order[], leads: Lead[], pv: PageViewStats | null): AdminStats {
+export function computeAdminStats(orders: Order[], leads: Lead[], pv: PageViewStats | null, leadsTotal = 0): AdminStats {
   const now       = new Date()
   const todayBg   = toBgDateStr(now)
   const weekAgoBg = bgDateNDaysAgo(now, 6)    // 7 дни включително днес
@@ -160,7 +208,7 @@ export function computeAdminStats(orders: Order[], leads: Lead[], pv: PageViewSt
   return {
     totalOrders:     orders.length,
     revenue,
-    leads:           leads.length,
+    leads:           leads.length || leadsTotal,
     newOrders,
     todayRevenue,
     weekRevenue,
@@ -173,15 +221,19 @@ export function computeAdminStats(orders: Order[], leads: Lead[], pv: PageViewSt
   }
 }
 
-const REFRESH_MS       = 2 * 60 * 1000    // поръчки / посещения / кликове
-const LEADS_REFRESH_MS = 10 * 60 * 1000   // leads са тежки (6+ заявки) → по-рядко
+const REFRESH_MS       = 5 * 60 * 1000    // поръчки / посещения / кликове
+const LEADS_REFRESH_MS = 10 * 60 * 1000   // leads са тежки → по-рядко
 
 export function useAdminData() {
   const [orders, setOrders]       = useState<Order[]>([])
   const [leads, setLeads]         = useState<Lead[]>([])
+  const [leadsTotal, setLeadsTotal] = useState(0)
+  const [leadsFull, setLeadsFull]   = useState(false)           // пълният списък е зареден
+  const [leadsFullLoading, setLeadsFullLoading] = useState(false)
   const [analytics, setAnalytics] = useState<AffiliateAnalytics | null>(null)
   const [pageViews, setPageViews] = useState<PageViewStats | null>(null)
   const [loading, setLoading]     = useState(true)
+  const [pageViewsLoading, setPageViewsLoading] = useState(true)
   const [error, setError]         = useState<string | null>(null)
   const [warnings, setWarnings]   = useState<string[]>([])
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null)
@@ -191,56 +243,109 @@ export function useAdminData() {
   const initialFetchDone = useRef(false)
   const lastFetchAt      = useRef(0)
   const lastLeadsAt      = useRef(0)
+  const leadsFullRef     = useRef(false)
+  const leadsFullBusy    = useRef(false)
 
   // ✅ Статистиките следват състоянието веднага (изтриване/смяна на статус → без чакане на рефреш)
-  const stats = useMemo(() => computeAdminStats(orders, leads, pageViews), [orders, leads, pageViews])
+  const stats = useMemo(() => computeAdminStats(orders, leads, pageViews, leadsTotal), [orders, leads, pageViews, leadsTotal])
 
   const load = useCallback(async (withLeads: boolean) => {
     if (inFlight.current) return                      // не застъпваме заявки
     inFlight.current = true
     if (!initialFetchDone.current) setLoading(true)
+    setPageViewsLoading(true)
+
+    const warn: string[]                = []
+    const timings: Record<string, number> = {}
+    const timed = async <T,>(name: string, p: Promise<T>): Promise<T> => {
+      const t0 = performance.now()
+      try { return await p } finally { timings[name] = Math.round(performance.now() - t0) }
+    }
+    const msg = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback)
+
     try {
-      const [ordRes, leadRes, affRes, pvRes] = await Promise.allSettled([
-        fetchAllOrders(),
-        withLeads ? fetchAllLeads() : Promise.resolve(null),
-        getJson<AffiliateAnalytics>('/api/analytics/affiliate-click', 'афилиейт кликове'),
-        getJson<PageViewStats>('/api/analytics/page-view', 'посещения'),
-      ])
+      // Всички заявки тръгват ВЕДНАГА и паралелно; всяка попълва състоянието, щом приключи.
+      const ordersTask = (async () => {
+        // Фаза 1 (само първо зареждане): лек списък без артикулите → таблото се отключва бързо
+        if (!initialFetchDone.current) {
+          try {
+            const lean = await timed('ordersLean', fetchAllPaged<Order>('/api/orders?lean=1', 'orders', 1000, 50, 'поръчки (лек)'))
+            if (mounted.current) {
+              setOrders(lean.map(o => ({ ...o, order_items: (o as unknown as { order_items?: unknown[] }).order_items ?? [] }) as Order))
+              setError(null)
+              setLoading(false)
+            }
+          } catch (e) {
+            console.warn('[useAdminData] lean orders (продължавам с пълния списък):', e)
+          }
+        }
+        // Фаза 2: пълният списък с артикулите
+        try {
+          const full = await timed('orders', fetchAllOrders())
+          if (!mounted.current) return
+          setOrders(full)
+          setError(null)
+        } catch (reason) {
+          console.error('[useAdminData] orders error:', reason)
+          if (!mounted.current) return
+          setError(`Поръчките не се заредиха (${msg(reason, 'грешка')}).` +
+                   (initialFetchDone.current ? ' Показани са последните заредени данни.' : ' Провери Supabase env vars в Vercel.'))
+        }
+      })().finally(() => {
+        // ✅ Таблото се отключва веднага след поръчките — не чака останалите
+        initialFetchDone.current = true
+        if (mounted.current) setLoading(false)
+      })
+
+      const leadsTask: Promise<void> = withLeads
+        ? (async () => {
+            try {
+              // Ако пълният списък вече е зареден (таб Email) → го освежаваме пълен; иначе — лек
+              const full  = leadsFullRef.current
+              const value = await timed(full ? 'leads' : 'leadsLean', full ? fetchAllLeads() : fetchLeanLeads())
+              if (!mounted.current) return
+              if (full || !leadsFullRef.current) setLeads(value)   // лекият не презаписва пълния
+              setLeadsTotal(value.length)
+              lastLeadsAt.current = Date.now()
+            } catch (reason) {
+              console.error('[useAdminData] leads error:', reason)
+              warn.push(msg(reason, 'leads'))
+            }
+          })()
+        : Promise.resolve()
+
+      const affTask = timed('affiliate', withRetry(() => getJson<AffiliateAnalytics>('/api/analytics/affiliate-click', 'афилиейт кликове'))).then(
+        value => { if (mounted.current) setAnalytics(value) },
+        reason => {
+          console.warn('[useAdminData] affiliate:', reason)
+          warn.push(msg(reason, 'афилиейт кликове'))
+        },
+      )
+
+      const pvTask = timed('pageViews', withRetry(() => getJson<PageViewStats>('/api/analytics/page-view', 'посещения'))).then(
+        value => { if (mounted.current) setPageViews(value) },
+        reason => {
+          console.warn('[useAdminData] page-view:', reason)
+          warn.push(msg(reason, 'посещения'))
+        },
+      ).finally(() => { if (mounted.current) setPageViewsLoading(false) })
+
+      await Promise.all([ordersTask, leadsTask, affTask, pvTask])
       if (!mounted.current) return
 
-      const warn: string[] = []
-
-      // Само успешните резултати заменят състоянието; при грешка пазим последното добро.
-      if (ordRes.status === 'fulfilled') {
-        setOrders(ordRes.value)
-        setError(null)
-      } else {
-        console.error('[useAdminData] orders error:', ordRes.reason)
-        setError(`Поръчките не се заредиха (${ordRes.reason instanceof Error ? ordRes.reason.message : 'грешка'}).` +
-                 (initialFetchDone.current ? ' Показани са последните заредени данни.' : ' Провери Supabase env vars в Vercel.'))
-      }
-
-      if (withLeads) {
-        if (leadRes.status === 'fulfilled' && leadRes.value) { setLeads(leadRes.value); lastLeadsAt.current = Date.now() }
-        else if (leadRes.status === 'rejected') { console.error('[useAdminData] leads error:', leadRes.reason); warn.push(String(leadRes.reason?.message || 'leads')) }
-      }
-
-      if (affRes.status === 'fulfilled') setAnalytics(affRes.value)
-      else { console.warn('[useAdminData] affiliate:', affRes.reason); warn.push(String(affRes.reason?.message || 'афилиейт кликове')) }
-
-      if (pvRes.status === 'fulfilled') setPageViews(pvRes.value)
-      else { console.warn('[useAdminData] page-view:', pvRes.reason); warn.push(String(pvRes.reason?.message || 'посещения')) }
+      // Диагностика: коя заявка е бавната (виж конзолата)
+      console.log('[useAdminData] timings (ms):', timings)
 
       setWarnings(warn)
       setLastUpdated(new Date())
       lastFetchAt.current = Date.now()
     } catch (err: unknown) {
       console.error('[useAdminData] fetchAll error:', err)
-      if (mounted.current) setError(`Грешка: ${err instanceof Error ? err.message : 'Неизвестна'}`)
+      if (mounted.current) setError(`Грешка: ${msg(err, 'Неизвестна')}`)
     } finally {
       inFlight.current = false
-      if (mounted.current) setLoading(false)
       initialFetchDone.current = true
+      if (mounted.current) { setLoading(false); setPageViewsLoading(false) }
     }
   }, [])
 
@@ -271,6 +376,28 @@ export function useAdminData() {
     }
   }, [load])
 
+  // Пълният списък с leads — вика се при отваряне на таб Email (веднъж)
+  const loadFullLeads = useCallback(async () => {
+    if (leadsFullRef.current || leadsFullBusy.current) return
+    leadsFullBusy.current = true
+    setLeadsFullLoading(true)
+    try {
+      const value = await fetchAllLeads()
+      if (!mounted.current) return
+      setLeads(value)
+      setLeadsTotal(value.length)
+      leadsFullRef.current = true
+      setLeadsFull(true)
+      lastLeadsAt.current = Date.now()
+    } catch (e) {
+      console.error('[useAdminData] full leads error:', e)
+      if (mounted.current) setError(`Контактите не се заредиха (${e instanceof Error ? e.message : 'грешка'}).`)
+    } finally {
+      leadsFullBusy.current = false
+      if (mounted.current) setLeadsFullLoading(false)
+    }
+  }, [])
+
   const patchOrder = useCallback(async (orderId: string, body: Record<string, string>) => {
     const res = await fetch(`/api/orders/${orderId}`, {
       method:  'PATCH',
@@ -299,8 +426,8 @@ export function useAdminData() {
   }, [patchOrder])
 
   return {
-    orders, leads, analytics, pageViews, stats,
-    loading, error, warnings, lastUpdated,
+    orders, leads, leadsTotal, leadsFull, leadsFullLoading, loadFullLeads, analytics, pageViews, stats,
+    loading, pageViewsLoading, error, warnings, lastUpdated,
     fetchAll, setOrders,
     updateOrderStatus, updatePaymentStatus,
   }

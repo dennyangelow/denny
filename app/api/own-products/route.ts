@@ -1,7 +1,12 @@
-// app/api/own-products/route.ts
+// app/api/own-products/route.ts — v2
+// ✅ v2: POST чисти данните през cleanProductPayload (виж lib/product-payload.ts) —
+//    формата за нов продукт праща price/compare_price/testimonial, които не са
+//    колони в `products` → insert-ът гърмеше. Невалиден JSON → 400 (не 500).
+//    Добавена ревалидация на /produkti (каталогът), не само на '/'.
 import { NextRequest, NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabase'
 import { revalidatePath } from 'next/cache'
+import { cleanProductPayload } from '@/lib/product-payload'
 
 export async function GET(req: NextRequest) {
   try {
@@ -27,21 +32,28 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json()
+    const body = await req.json().catch(() => null)
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return NextResponse.json({ error: 'Невалидна заявка' }, { status: 400 })
+    }
 
-    // Никога не пращаме id при insert — оставяме Supabase да го генерира
-    const { id, ...insertData } = body
+    // Без id (Supabase го генерира) и без полета, които не са колони в products
+    const { clean, ignored } = cleanProductPayload(body)
 
     const { data, error } = await supabaseAdmin
       .from('products')
-      .insert(insertData)
+      .insert(clean)
       .select()
       .single()
 
     if (error) throw error
 
     revalidatePath('/')
-    return NextResponse.json({ product: data }, { status: 201 })
+    revalidatePath('/produkti')
+    return NextResponse.json(
+      { product: data, ...(ignored.length ? { ignored_fields: ignored } : {}) },
+      { status: 201 }
+    )
   } catch (error: any) {
     return NextResponse.json({ error: error.message }, { status: 500 })
   }

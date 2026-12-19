@@ -1,4 +1,17 @@
-// app/api/analytics/page-view/route.ts — v14
+// app/api/analytics/page-view/route.ts — v16
+// ✅ v16: статистиката се чете от таблица page_view_stats_cache (1 ред, отговаря за милисекунди).
+//    Таблицата се обновява на всеки 5 мин от pg_cron (виж page_view_stats_cache.sql), БЕЗ лимита на
+//    API заявките. Ако кешът е по-стар от 10 мин / липсва, GET смята page_view_stats() на място и
+//    записва резултата в кеша. При грешка (statement timeout) се връща последният кеш, не null.
+//    Ред на проверка: памет (60с) → таблица (до 10 мин) → изчисление → стар кеш. ?fresh=1 = изчисление.
+//    POST е непроменен.
+//
+// ✅ v15 (запазено): GET пази резултата на page_view_stats() в паметта 60 сек (и обединява едновременните
+//    заявки в една). Тежката SQL функция (~54 хил. реда) вече не се изчислява при всяко отваряне/
+//    рефреш на таблото. Ако изчислението се провали, а има стар резултат → връща него (stale),
+//    вместо грешка. ?fresh=1 заобикаля кеша. POST е непроменен.
+//    Съвет: пусни и page_views_index.sql (индекс по created_at) в Supabase → SQL Editor.
+//
 // ✅ v14: приема internal=true от PageViewTracker (устройство, отворило ?da_internal=1) → is_internal.
 // (v13 слива твоя v12 с подобренията)
 // POST (публичен — вика го PageViewTracker от посетителите) записва едно посещение.
@@ -99,15 +112,63 @@ export async function POST(req: NextRequest) {
   return noContent()
 }
 
-export async function GET() {
-  const { data, error } = await supabaseAdmin.rpc('page_view_stats', { p_tz: 'Europe/Sofia' })
-  if (error || !data) {
-    console.error('[page-view] stats:', error?.message)
-    return NextResponse.json(
-      { error: 'Статистиката не може да се изчисли', detail: error?.message ?? 'празен отговор',
-        hint: 'Пуснал ли си page_views_v2.sql в Supabase → SQL Editor?' },
-      { status: 500 }
-    )
+// ── Кеш на статистиката ────────────────────────────────────────────────────────
+// 1) в паметта на инстанцията (60 сек)   2) таблица page_view_stats_cache (до 10 мин)
+const MEM_TTL_MS = 60_000
+const DB_TTL_MS  = 10 * 60_000
+let memCache: { at: number; data: unknown } | null = null
+let computing: Promise<{ data: unknown; error: { message: string } | null }> | null = null
+
+async function readDbCache(): Promise<{ data: unknown; at: number } | null> {
+  try {
+    const { data, error } = await supabaseAdmin
+      .from('page_view_stats_cache').select('data, updated_at').eq('id', 1).maybeSingle()
+    if (error || !data?.data) return null
+    return { data: data.data, at: new Date(data.updated_at as string).getTime() || 0 }
+  } catch { return null }
+}
+
+async function writeDbCache(data: unknown) {
+  try {
+    const { error } = await supabaseAdmin
+      .from('page_view_stats_cache').upsert({ id: 1, data, updated_at: new Date().toISOString() })
+    if (error) console.warn('[page-view] cache write:', error.message)
+  } catch (e) { console.warn('[page-view] cache write failed:', e) }
+}
+
+export async function GET(req: NextRequest) {
+  const fresh = new URL(req.url).searchParams.get('fresh') === '1'
+  const ok = (data: unknown, tag: string, cc = 'private, max-age=30') =>
+    NextResponse.json(data, { headers: { 'Cache-Control': cc, 'X-Cache': tag } })
+
+  if (!fresh && memCache && Date.now() - memCache.at < MEM_TTL_MS) return ok(memCache.data, 'MEM')
+
+  const db = await readDbCache()
+  if (!fresh && db && Date.now() - db.at < DB_TTL_MS) {
+    memCache = { at: Date.now(), data: db.data }
+    return ok(db.data, 'DB')
   }
-  return NextResponse.json(data, { headers: { 'Cache-Control': 'private, max-age=30' } })
+
+  // Изчисляваме на място (едновременните заявки делят едно изчисление)
+  if (!computing) {
+    computing = Promise.resolve(supabaseAdmin.rpc('page_view_stats', { p_tz: 'Europe/Sofia' }))
+      .then(r => ({ data: r.data as unknown, error: r.error ? { message: r.error.message } : null }))
+      .finally(() => { computing = null })
+  }
+  const { data, error } = await computing
+
+  if (!error && data) {
+    memCache = { at: Date.now(), data }
+    void writeDbCache(data)
+    return ok(data, 'MISS')
+  }
+
+  console.error('[page-view] stats:', error?.message)
+  const stale = db?.data ?? memCache?.data
+  if (stale) return ok(stale, 'STALE', 'no-store')
+  return NextResponse.json(
+    { error: 'Статистиката не може да се изчисли', detail: error?.message ?? 'празен отговор',
+      hint: 'Пусни page_view_stats_cache.sql в Supabase → SQL Editor.' },
+    { status: 500 }
+  )
 }

@@ -1,4 +1,7 @@
-// app/sitemap.ts — v14
+// app/sitemap.ts — v15
+// ✅ v15: <lastmod> на статиите и хъбовете = updated_at → published_at.
+//    Липсваща дата вече НЕ се заменя с „сега“ за блога (преди: при всяко генериране на sitemap-а).
+//    Статии със собствен canonical_url (различен от адреса им) не се подават — не са каноничният адрес.
 // ✅ v14: lastModified на статичните страници (/, /produkti, /blog) вече е датата на най-новата
 //    реално променена статия/продукт, а не "сега" при всяко генериране на sitemap-а. Постоянно
 //    променящата се дата кара Google да спре да вярва на <lastmod> изобщо.
@@ -38,6 +41,9 @@ interface SlugRow {
   title?:         string | null
   name?:          string | null
   category?:      string | null
+  // ✅ v15
+  published_at?:       string | null
+  canonical_url?:      string | null
 }
 
 interface CategoryRow {
@@ -57,6 +63,14 @@ function galleryToUrls(g: SlugRow['gallery_urls']): string[] {
   return (Array.isArray(g) ? g : [])
     .map(e => (typeof e === 'string' ? e : e?.url))
     .filter((u): u is string => !!u)
+}
+
+// ✅ v15: реалната дата на промяна на статия; без дата → undefined (по-добре никаква, отколкото „сега“)
+function blogModified(p: SlugRow): Date | undefined {
+  const raw = p.updated_at || p.published_at
+  if (!raw) return undefined
+  const d = new Date(raw)
+  return isNaN(d.getTime()) ? undefined : d
 }
 
 function safeDate(dateStr: string | null | undefined): Date {
@@ -105,7 +119,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       .order('sort_order'),
     supabaseAdmin
       .from('blog_posts')
-      .select('slug, updated_at, published_at, cover_image_url, cover_image_alt, title, category')
+      .select('slug, updated_at, published_at, canonical_url, cover_image_url, cover_image_alt, title, category')
       .eq('active', true)
       .eq('status', 'published')
       .order('published_at', { ascending: false }),
@@ -179,10 +193,12 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   let blogPages: MetadataRoute.Sitemap = []
   let blogPostRows: SlugRow[] = []
   if (blogResult.status === 'fulfilled' && blogResult.value.data) {
-    blogPostRows = blogResult.value.data
+    blogPostRows = (blogResult.value.data as unknown as SlugRow[]).filter(p =>
+      !p.canonical_url || p.canonical_url.replace(/\/$/, '') === `${BASE_URL}/blog/${p.slug}`
+    )
     blogPages = blogPostRows.map((p: SlugRow) => ({
       url:             `${BASE_URL}/blog/${p.slug}`,
-      lastModified:    safeDate(p.updated_at),
+      lastModified:    blogModified(p),
       changeFrequency: 'weekly' as const,
       priority:         0.75,
       ...(p.cover_image_url ? { images: toImageUrls([p.cover_image_url]) } : {}),
@@ -206,10 +222,10 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       // updated_at, иначе днес — за да отразява реално кога хъбът се е сменил
       const latestPostInCategory = blogPostRows
         .filter(p => p.category === c.slug)
-        .sort((a, b) => safeDate(b.updated_at).getTime() - safeDate(a.updated_at).getTime())[0]
+        .sort((a, b) => (blogModified(b)?.getTime() ?? 0) - (blogModified(a)?.getTime() ?? 0))[0]
       return {
         url:             `${BASE_URL}/blog/${c.slug}`,
-        lastModified:    safeDate(latestPostInCategory?.updated_at || c.updated_at),
+        lastModified:    latestPostInCategory ? blogModified(latestPostInCategory) : undefined,
         changeFrequency: 'weekly' as const,
         priority:         0.8,
       }

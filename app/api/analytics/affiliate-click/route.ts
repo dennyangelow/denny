@@ -1,5 +1,15 @@
-// app/api/analytics/affiliate-click/route.ts — v13
+// app/api/analytics/affiliate-click/route.ts — v14
+// ✅ v14: статистика „по статия“. POST приема още:
+//     • ref_post  — slug на статията, от която е кликнато (праща го trackAffiliateClick / AffiliateTrackedLink);
+//     • kind      — 'own' = клик по СОБСТВЕН продукт от статия (Atlas Terra). Такива кликове НЕ влизат в
+//                   affiliate_clicks (за да не се бъркат партньорските цифри), а само в таблицата blog_clicks.
+//   При обикновен affiliate клик със ref_post — освен в affiliate_clicks (както досега) се записва и в
+//   blog_clicks. Ако blog_clicks още не съществува (sql/02_blog_stats.sql), това се прескача тихо —
+//   affiliate статистиката работи точно както преди. GET е непроменен.
+// (Този път е ПУБЛИЧЕН за POST и затова е избран за блог кликовете — нов публичен адрес би изисквал промяна
+//  и в middleware.ts.)
 // ✅ v13: приема internal=true от trackAffiliateClick (устройство с ?da_internal=1) → is_internal.
+//// ✅ v13: приема internal=true от trackAffiliateClick (устройство с ?da_internal=1) → is_internal.
 // ✅ v12: твоите кликове (localhost, dev, IP от ANALYTICS_EXCLUDE_IPS) се записват с is_internal=true
 //    и НЕ влизат в статистиката (нужна е колоната — виж product_events_and_affiliate.sql).
 // ✅ v12: периодите са точно 7/30/90 дни ВКЛЮЧИТЕЛНО днес (бяха 8/31/91) — както rangeUtils v5.
@@ -101,7 +111,29 @@ export async function POST(req: NextRequest) {
     }
 
     const body = await req.json().catch(() => ({}))
-    const { partner, product_slug, source, internal } = body
+    const { partner, product_slug, source, internal, ref_post, kind, visitor_id } = body
+    const postSlug = sanitizeSlug(ref_post)
+    const visitorId = typeof visitor_id === 'string' && /^[A-Za-z0-9_-]{6,64}$/.test(visitor_id) ? visitor_id : null
+
+    // ── ✅ v14: клик по СОБСТВЕН продукт от статия → само blog_clicks ──────────────────────────
+    if (kind === 'own') {
+      const ownSlug = sanitizeSlug(product_slug)
+      if (!postSlug || !ownSlug) {
+        return NextResponse.json({ success: false, error: 'Invalid slug' }, { status: 400 })
+      }
+      const uaOwn = req.headers.get('user-agent') || ''
+      if (!uaOwn || BOT_UA.test(uaOwn)) return NextResponse.json({ success: true, skipped: 'bot' })
+      const excludedOwn = (process.env.ANALYTICS_EXCLUDE_IPS || '').split(',').map(x => x.trim()).filter(Boolean)
+      const internalOwn =
+        process.env.NODE_ENV !== 'production' ||
+        LOCAL_IPS.has(ip) || excludedOwn.includes(ip) || /^(localhost|127\.)/.test(req.headers.get('host') || '') ||
+        internal === true
+      const { error: ownErr } = await supabaseAdmin.from('blog_clicks').insert({
+        post_slug: postSlug, target_type: 'own', target_slug: ownSlug, visitor_id: visitorId, is_internal: internalOwn,
+      })
+      if (ownErr) console.error('[affiliate-click POST own]', ownErr.message)
+      return NextResponse.json({ success: !ownErr })
+    }
 
     if (!partner || typeof partner !== 'string') {
       return NextResponse.json({ success: false, error: 'Missing partner' }, { status: 400 })
@@ -137,6 +169,14 @@ export async function POST(req: NextRequest) {
     if (error) {
       console.error('[affiliate-click POST]', error.message)
       return NextResponse.json({ success: false })
+    }
+
+    // ✅ v14: същият клик и в статистиката по статия (ако таблицата вече съществува)
+    if (postSlug) {
+      const { error: blogErr } = await supabaseAdmin.from('blog_clicks').insert({
+        post_slug: postSlug, target_type: 'affiliate', target_slug: slug, visitor_id: visitorId, is_internal,
+      })
+      if (blogErr) console.error('[affiliate-click POST blog_clicks]', blogErr.message)
     }
 
     return NextResponse.json({ success: true })

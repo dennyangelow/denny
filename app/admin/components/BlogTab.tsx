@@ -1,5 +1,7 @@
 'use client'
-// app/admin/components/BlogTab.tsx — v4
+// app/admin/components/BlogTab.tsx — v5
+// ✅ v5: нов подтаб „📊 Резултати“ (BlogResultsPanel) — прегледи, кликове по продуктови карти и leads по статия.
+//    Всичко останало е непроменено.
 // ✅ v4 (спрямо v3):
 //   • Категориите се зареждат с ?includeInactive=1 (само за админ) → архивираните
 //     се виждат в "Категории" и могат да се върнат. В падащото меню на поста
@@ -35,6 +37,7 @@ import { toast } from '@/components/ui/Toast'
 import type { BlogPost, BlogBlock, BlogCategory } from '@/lib/blog'
 import { CategoriesScreen } from '@/components/blog/CategoriesScreen'
 import { BlogHealthPanel } from '@/components/blog/BlogHealthPanel'
+import { BlogResultsPanel } from '@/components/blog/BlogResultsPanel'
 import { isValidSlug, slugifyBg, hasAffiliateEmbeds } from '@/lib/blog'
 import { auditPost, formatPublishWarnings } from '@/lib/blogChecks'
 
@@ -402,7 +405,7 @@ export function BlogTab() {
   const [editing, setEditing] = useState<Partial<BlogPost> | null>(null)
   const [saving,  setSaving]  = useState(false)
   const [categories, setCategories] = useState<BlogCategory[]>([])
-  const [tab, setTab] = useState<'posts' | 'categories' | 'health'>('posts')
+  const [tab, setTab] = useState<'posts' | 'categories' | 'results' | 'health'>('posts')
   // ✅ НОВО — за handbook_embed picker-а. Публичен endpoint, не забавя
   //    основното зареждане (успоредно, отделен useEffect); при грешка
   //    просто остава празен списък — dropdown-ът показва само "— Избери
@@ -542,6 +545,7 @@ export function BlogTab() {
         {([
           { id: 'posts',      label: `Постове (${posts.length})` },
           { id: 'categories', label: `Категории (${categories.length})` },
+          { id: 'results',    label: '📊 Резултати' },
           { id: 'health',     label: '🩺 SEO и здраве' },
         ] as const).map(t => (
           <button key={t.id} onClick={() => setTab(t.id)}
@@ -767,6 +771,13 @@ export function BlogTab() {
 
       {tab === 'categories' && (
         <CategoriesScreen categories={categories} posts={posts} onChange={loadCategories} />
+      )}
+
+      {tab === 'results' && (
+        <BlogResultsPanel
+          posts={posts}
+          onOpenPost={(post) => { setEditing(post); setTab('posts') }}
+        />
       )}
 
       {tab === 'health' && (

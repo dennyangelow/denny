@@ -1,4 +1,6 @@
-// app/blog/rss.xml/route.ts — v2
+// app/blog/rss.xml/route.ts — v3
+// ✅ v3: lastBuildDate по updated_at → published_at;
+//    <category> и <dc:creator> за всяка статия; excerpt без суров [текст](линк) (deriveExcerpt чисти).
 // ✅ v2 (спрямо v1):
 //   • НЕ тегли 'content' (цялото тяло на 30 статии само за excerpt) — excerpt
 //     се записва в базата при запис на поста (виж app/api/blog/route.ts).
@@ -26,13 +28,15 @@ function escapeXml(str: string): string {
 }
 
 export async function GET() {
-  const { data, error } = await supabaseAdmin
+  const q = (cols: string) => supabaseAdmin
     .from('blog_posts')
-    .select('slug, title, excerpt, published_at, updated_at')
+    .select(cols)
     .eq('active', true)
     .eq('status', 'published')
     .order('published_at', { ascending: false })
     .limit(30)
+  const { data: rows, error } = await q('slug, title, excerpt, category, published_at, updated_at')
+  const data = rows as any[] | null
 
   if (error) {
     console.error('[rss] blog_posts:', error)
@@ -52,10 +56,11 @@ export async function GET() {
       <guid isPermaLink="true">${BASE_URL}/blog/${p.slug}</guid>
       <pubDate>${new Date(p.published_at).toUTCString()}</pubDate>
       <description>${escapeXml(deriveExcerpt(p, 300))}</description>
+      ${p.category ? `<category>${escapeXml(p.category)}</category>\n      ` : ''}<dc:creator>Denny Angelow</dc:creator>
     </item>`).join('')
 
   const xml = `<?xml version="1.0" encoding="UTF-8"?>
-<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:dc="http://purl.org/dc/elements/1.1/">
   <channel>
     <title>Denny Angelow — Блог</title>
     <link>${BASE_URL}/blog</link>
@@ -73,3 +78,4 @@ export async function GET() {
     },
   })
 }
+  

@@ -1,74 +1,58 @@
-// lib/blogRichText.tsx — v2
-// ✅ v2: "вътрешен" линк е само път, започващ с ЕДИН "/" — "//домейн" и
-//    "/\\домейн" вече НЕ минават за вътрешни (браузърът ги третира като
-//    външни адреси → open redirect/липсващ rel). Останалото е непроменено.
-// ✅ Малка, безопасна помощна функция за inline линкове вътре в blog
-//    content текст (paragraph, list items, quote, faq answers).
-//
-// ЗАЩО Е НУЖНО: BlogBlock текстовите полета се рендват като чист React
-// текст (<p>{block.text}</p>), не през dangerouslySetInnerHTML — това е
-// правилно и безопасно (няма риск от XSS през admin панела), но значи
-// суров HTML таг <a href="..."> вътре в текста излиза буквално видим на
-// страницата, не като кликаем линк.
-//
-// РЕШЕНИЕ: авторите пишат вътрешни/външни линкове в content-а с прост
-// markdown-style синтаксис — [видим текст](/blog/друг-пост) — а тази
-// функция ги парсва в реални React <a> елементи, без изобщо да минава
-// през dangerouslySetInnerHTML. Остава 100% безопасно, защото просто
-// строим React елементи от вече escape-натия по подразбиране низ.
-//
-// ✅ Позволени href-ове: само вътрешни пътища (започващи с "/") или
-//    https:// линкове. Всичко друго (напр. javascript:) се игнорира —
-//    рендва се само видимият текст, без <a> таг, вместо да се пропусне
-//    рисково пренасочване.
-
+// lib/blogRichText.tsx — v3
+// ✅ v3 (спрямо v2; публичните exports са същите: renderRichText, richTextToPlain):
+//   • **удебелен** текст — досега авторите нямаха как да подчертаят нищо в параграф.
+//   • линкове със скоби в адреса — [Wikipedia](https://bg.wikipedia.org/wiki/Хумус_(почва)) —
+//     преди регексът `[^)]+` режеше адреса на първата ")" и линкът излизаше счупен.
+//   • вътрешните линкове минават през next/link (клиентска навигация, prefetch=false) вместо
+//     <a> с пълно презареждане. Работи и в server, и в client компоненти (FaqAccordion).
+//   • сигурността е непроменена: само "/път" (не "//домейн", не "/\") и https:// ; всичко друго
+//     (javascript:, data:, http:) → само видимият текст. Нищо не минава през dangerouslySetInnerHTML.
 import React from 'react'
+import Link from 'next/link'
+
+// Един регекс за двата синтаксиса. Групи: 1 = **bold**, 2 = [label], 3 = (href)
+const TOKEN = /\*\*([^*\n]+)\*\*|\[([^\]]+)\]\(((?:[^()\s]|\([^()\s]*\))+)\)/g
 
 export function renderRichText(text: string): React.ReactNode {
-  const regex = /\[([^\]]+)\]\(([^)]+)\)/g
+  const src = String(text ?? '')
+  const re = new RegExp(TOKEN.source, 'g')
   const parts: React.ReactNode[] = []
   let lastIndex = 0
   let match: RegExpExecArray | null
   let key = 0
 
-  while ((match = regex.exec(text)) !== null) {
-    if (match.index > lastIndex) {
-      parts.push(text.slice(lastIndex, match.index))
-    }
+  while ((match = re.exec(src)) !== null) {
+    if (match.index > lastIndex) parts.push(src.slice(lastIndex, match.index))
 
-    const [, label, href] = match
-    const isInternal = /^\/(?![\/\\])/.test(href)
-    const isExternal = href.startsWith('https://')
-
-    if (isInternal || isExternal) {
-      parts.push(
-        <a
-          key={`rt-${key++}`}
-          href={href}
-          {...(isExternal ? { target: '_blank', rel: 'noopener noreferrer' } : {})}
-        >
-          {label}
-        </a>
-      )
+    if (match[1] !== undefined) {
+      parts.push(<strong key={`rt-${key++}`}>{match[1]}</strong>)
     } else {
-      // Небезопасен/непознат href формат — пазим видимия текст, махаме линка
-      parts.push(label)
+      const label = match[2]
+      const href  = match[3].trim()
+      const isInternal = /^\/(?![\/\\])/.test(href)
+      const isExternal = href.startsWith('https://')
+
+      if (isInternal) {
+        parts.push(<Link key={`rt-${key++}`} href={href} prefetch={false}>{label}</Link>)
+      } else if (isExternal) {
+        parts.push(
+          <a key={`rt-${key++}`} href={href} target="_blank" rel="noopener noreferrer">{label}</a>
+        )
+      } else {
+        // Небезопасен/непознат href формат — пазим видимия текст, махаме линка
+        parts.push(label)
+      }
     }
-
-    lastIndex = regex.lastIndex
+    lastIndex = re.lastIndex
   }
 
-  if (lastIndex < text.length) {
-    parts.push(text.slice(lastIndex))
-  }
-
-  return parts.length > 0 ? parts : text
+  if (lastIndex < src.length) parts.push(src.slice(lastIndex))
+  return parts.length > 0 ? parts : src
 }
 
-// ✅ За места, където имаме нужда от чист текст, не React nodes —
-//    напр. schema.org/FAQPage JSON-LD в generateMetadata/page.tsx.
-//    Маха [текст](линк) синтаксиса, оставя само видимия текст, за да не
-//    изтече суров markdown в structured data, което Google чете буквално.
+// ✅ Чист текст (JSON-LD, meta, RSS): махa [текст](линк) и **удебелен** синтаксиса.
 export function richTextToPlain(text: string): string {
-  return text.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+  return String(text ?? '')
+    .replace(/\[([^\]]+)\]\((?:[^()\s]|\([^()\s]*\))+\)/g, '$1')
+    .replace(/\*\*([^*\n]+)\*\*/g, '$1')
 }

@@ -1,5 +1,7 @@
 'use client'
-// components/blog/FaqAccordion.tsx — v2
+// components/blog/FaqAccordion.tsx — v3
+// ✅ v3: ARIA — панелът е role=region с aria-labelledby към бутона (преди region без име); въпросите
+//    минават през renderRichText (линк/удебелен в въпроса). Видимото поведение е непроменено.
 // ✅ ПРОМЯНА спрямо v1: отговорите (item.a) вече минават през renderRichText
 //    от '@/lib/blogRichText' — поддържа [текст](линк) синтаксис, полезно
 //    когато FAQ отговорът трябва да препрати към друг пост от поредицата.
@@ -17,16 +19,18 @@ export function FaqAccordion({ items }: { items: FaqItem[] }) {
       {items.map((item, i) => {
         const isOpen = open === i
         const panelId = `bp-faq-panel-${i}`
+        const btnId   = `bp-faq-q-${i}`
         return (
           <div key={i} className="bp-faq-item">
             <button
               type="button"
+              id={btnId}
               className="bp-faq-q"
               aria-expanded={isOpen}
               aria-controls={panelId}
               onClick={() => setOpen(isOpen ? null : i)}
             >
-              <span>{item.q}</span>
+              <span>{renderRichText(item.q)}</span>
               <span className={`bp-faq-icon${isOpen ? ' open' : ''}`} aria-hidden="true">+</span>
             </button>
             {/* ✅ ФИКС: преди отговорът се монтираше в DOM-а САМО когато
@@ -44,6 +48,7 @@ export function FaqAccordion({ items }: { items: FaqItem[] }) {
               id={panelId}
               className="bp-faq-a"
               role="region"
+              aria-labelledby={btnId}
               style={{ display: isOpen ? 'block' : 'none' }}
             >
               {renderRichText(item.a)}

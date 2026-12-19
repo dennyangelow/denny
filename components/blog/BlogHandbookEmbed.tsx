@@ -1,5 +1,8 @@
 'use client'
-// components/blog/BlogHandbookEmbed.tsx — v7
+// components/blog/BlogHandbookEmbed.tsx — v8
+// ✅ v8: honeypot поле (скрито) срещу ботове, които попълват всички полета — при попълнено не се праща
+//    заявка към /api/leads. Трите задължителни полета (име, имейл, телефон) са НЕПРОМЕНЕНИ — решение
+//    на собственика. Останалото е същото като v7.
 // ✅ v7: корицата минава през SafeImg (next/image оптимизация + fallback при счупена снимка)
 //    вместо суров <img> с оригиналния голям файл.
 // ✅ ПРОМЯНА спрямо v5:
@@ -64,6 +67,7 @@ export function BlogHandbookEmbed({ handbook, note, variant = 'context', postSlu
   const [touched, setTouched] = useState(false)
   const [errorMsg, setErrorMsg] = useState('')
   const [pdfUrl, setPdfUrl] = useState<string | null>(null)
+  const [hp, setHp] = useState('')   // honeypot — хората не го виждат и не го пипат
 
   const nameErr  = validateName(name)
   const emailErr = validateEmail(email)
@@ -82,6 +86,7 @@ export function BlogHandbookEmbed({ handbook, note, variant = 'context', postSlu
   const submit = async () => {
     setTouched(true)
     if (!isValid) return
+    if (hp.trim()) { setStatus('done'); return }   // бот — правим се, че е минало, без да пращаме нищо
     setStatus('loading')
     setErrorMsg('')
     try {
@@ -186,6 +191,11 @@ export function BlogHandbookEmbed({ handbook, note, variant = 'context', postSlu
 
       {(status === 'form' || status === 'loading' || status === 'error') && (
         <div className="bp-handbook-embed-form">
+          <input
+            type="text" name="website" tabIndex={-1} autoComplete="off" aria-hidden="true"
+            value={hp} onChange={e => setHp(e.target.value)}
+            style={{ position: 'absolute', left: '-10000px', width: 1, height: 1, opacity: 0 }}
+          />
           <div className="bp-handbook-field">
             <input
               className="bp-handbook-embed-input"

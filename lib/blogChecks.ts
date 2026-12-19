@@ -1,4 +1,13 @@
-// lib/blogChecks.ts — v2
+// lib/blogChecks.ts — v3
+// ✅ v3:
+//   • МОДЕЛ НА ЗАГЛАВИЯТА (решение на собственика): БЕЗ марка в <title>. page.tsx ползва
+//     title.absolute и сайтът не добавя „| Denny Angelow“ → seo_title е ТОЧНО това, което вижда
+//     Google. Затова: марка в seo_title = излишни символа (warning), лимитът е до ~60 символа.
+//     (v2 твърдеше „марката се добавя автоматично“ — това вече не е вярно.)
+//   • MD_LINK е същият като в lib/blogRichText.tsx (линкове със скоби в адреса).
+//   • НОВИ проверки: embed-unresolved
+//     (наръчник/продукт, който липсва или е деактивиран — иначе в статията остава невидима дупка),
+//     too-many-products (над 1 продуктова карта на ~700 думи), thin-content, md-in-excerpt.
 // ✅ v2: проверка и на линкове към /produkt/<slug> (affiliate) и /products/<slug> (собствени) —
 //    чрез НЕЗАДЪЛЖИТЕЛНИТЕ affiliateSlugs / productSlugs в AuditContext. Ако не са подадени,
 //    тези линкове не се проверяват (поведението е същото като във v1 — нищо не се чупи).
@@ -31,7 +40,7 @@ export interface AuditContext {
   productSlugs?: Set<string>
 }
 
-const MD_LINK = /\[([^\]]+)\]\(([^)]+)\)/g
+const MD_LINK = /\[([^\]]+)\]\(((?:[^()\s]|\([^()\s]*\))+)\)/g
 const BRAND_TAIL = /\s*\|\s*Denny Angelow\s*$/i
 
 // Всички текстови полета, в които renderRichText разпознава [текст](линк)
@@ -123,14 +132,14 @@ export function auditPost(post: Partial<BlogPost>, ctx: AuditContext): PostCheck
     out.push({
       code: 'seo-title-brand', severity: 'warning',
       title: 'SEO title съдържа „| Denny Angelow“',
-      detail: 'Марката се добавя автоматично от сайта — иначе излиза два пъти в Google.',
+      detail: 'Сайтът не добавя марка в заглавията — махни я, за да спестиш ~15 символа от лимита на Google.',
     })
   }
-  if (st && st.replace(BRAND_TAIL, '').length > 60) {
+  if (st && st.length > 60) {
     out.push({
       code: 'seo-title-long', severity: 'warning',
       title: 'Дълъг SEO title',
-      detail: `${st.replace(BRAND_TAIL, '').length} символа (+ марката) — Google ще го съкрати. Цел: до ~55.`,
+      detail: `${st.length} символа — Google ще го съкрати. Цел: до 60.`,
     })
   }
   if (sd && (sd.length < 110 || sd.length > 165)) {
@@ -167,6 +176,49 @@ export function auditPost(post: Partial<BlogPost>, ctx: AuditContext): PostCheck
       code: 'affiliate-flag', severity: 'info',
       title: 'Има affiliate продукти, но флагът е изключен',
       detail: 'Сървърът го включва автоматично при запис; банерът се показва и без флага.',
+    })
+  }
+
+  // ✅ v3: embed към липсващ/деактивиран ресурс → на сайта се рендва НИЩО (тиха дупка)
+  const unresolved: string[] = []
+  for (const b of content) {
+    if (b.type === 'handbook_embed' && ctx.handbookSlugs && !ctx.handbookSlugs.has(b.slug)) unresolved.push(`наръчник ${b.slug}`)
+    if (b.type === 'product_embed') {
+      if (b.product_type === 'affiliate' && ctx.affiliateSlugs && !ctx.affiliateSlugs.has(b.slug)) unresolved.push(`партньорски ${b.slug}`)
+      if (b.product_type === 'own' && ctx.productSlugs && !ctx.productSlugs.has(b.slug)) unresolved.push(`продукт ${b.slug}`)
+    }
+  }
+  if (unresolved.length) {
+    out.push({
+      code: 'embed-unresolved', severity: 'critical',
+      title: `Embed към липсващ или неактивен ресурс (${unresolved.length})`,
+      detail: `${unresolved.slice(0, 3).join(' · ')} — на сайта на това място няма да се покаже нищо.`,
+    })
+  }
+
+  // ✅ v3: обем и плътност на продуктовите карти
+  const words = content.reduce((n, b) => n + blockTexts(b).join(' ').split(/\s+/).filter(Boolean).length
+    + (b.type === 'heading' ? b.text.split(/\s+/).filter(Boolean).length : 0), 0)
+  const productCount = content.filter(b => b.type === 'product_embed').length
+  if (words > 0 && words < 600) {
+    out.push({
+      code: 'thin-content', severity: 'info',
+      title: `Кратка статия (~${words} думи)`,
+      detail: 'За информационни заявки конкурентите обикновено са над 1200 думи.',
+    })
+  }
+  if (productCount > 1 && productCount > Math.ceil(words / 700)) {
+    out.push({
+      code: 'too-many-products', severity: 'warning',
+      title: `Много продуктови карти (${productCount} за ~${words} думи)`,
+      detail: 'Над 1 карта на ~700 думи статията започва да прилича на реклама — и за читателя, и за Google.',
+    })
+  }
+  if (post.excerpt && /\[[^\]]+\]\([^)]+\)|\*\*/.test(post.excerpt)) {
+    out.push({
+      code: 'md-in-excerpt', severity: 'warning',
+      title: 'Резюмето съдържа markdown ([текст](линк) или **)',
+      detail: 'Сайтът го чисти при показване, но по-добре го напиши като чист текст.',
     })
   }
 

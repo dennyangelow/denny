@@ -1,4 +1,10 @@
-// app/api/blog/route.ts — v3
+// app/api/blog/route.ts — v4
+// ✅ v4 (спрямо v3):
+//   • content се валидира структурно (validateBlogContent) → счупен блок вече не дава 500 в
+//     estimateReadingTime и не стига до рендера; image.url само https:// или /.
+//   • auto-excerpt минава през plainFromRichText (без суров [текст](линк) в резюмето).
+//   • Публичният GET има Cache-Control (s-maxage=60); админ заявките (includeDrafts) — no-store.
+//   • След запис се ревалидират и /sitemap.xml и /blog/rss.xml (преди новата статия чакаше до 1 час).
 // ✅ v3: (1) POST изисква админ и тук (defense-in-depth — не разчита само на middleware);
 //    (2) публичният списък (без ?slug и без includeDrafts) НЕ връща `content` — цялото тяло на
 //    всички статии вече не се тегли от Supabase и не пътува до браузъра (footer-ът тегли 9 поста
@@ -33,7 +39,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabase'
 import { revalidatePath } from 'next/cache'
-import { estimateReadingTime, hasAffiliateEmbeds, isValidSlug } from '@/lib/blog'
+import { estimateReadingTime, hasAffiliateEmbeds, isValidSlug, validateBlogContent, autoExcerpt } from '@/lib/blog'
 import { isAdminRequest } from '@/lib/admin-guard'
 
 export async function GET(req: NextRequest) {
@@ -65,7 +71,10 @@ export async function GET(req: NextRequest) {
 
   const { data, error } = await query
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
-  return NextResponse.json({ posts: data || [] })
+  return NextResponse.json(
+    { posts: data || [] },
+    { headers: { 'Cache-Control': includeDrafts ? 'no-store' : 'public, s-maxage=60, stale-while-revalidate=300' } },
+  )
 }
 
 export async function POST(req: NextRequest) {
@@ -99,6 +108,11 @@ export async function POST(req: NextRequest) {
     delete body.created_at
     delete body.updated_at
 
+    if (body.content !== undefined) {
+      const bad = validateBlogContent(body.content)
+      if (bad) return NextResponse.json({ error: `Невалидно съдържание: ${bad}` }, { status: 400 })
+    }
+
     if (Array.isArray(body.content)) {
       body.reading_time_minutes = estimateReadingTime(body.content)
       // ✅ v2: авто-флаг за affiliate disclosure
@@ -106,11 +120,8 @@ export async function POST(req: NextRequest) {
     }
 
     if (!body.excerpt && Array.isArray(body.content)) {
-      const firstParagraph = body.content.find((b: any) => b.type === 'paragraph')
-      if (firstParagraph?.text) {
-        const text = String(firstParagraph.text).trim()
-        body.excerpt = text.length > 160 ? text.slice(0, 159).trimEnd() + '…' : text
-      }
+      const ex = autoExcerpt(body.content)
+      if (ex) body.excerpt = ex
     }
 
     if (body.status === 'published' && !body.published_at) {
@@ -138,6 +149,8 @@ export async function POST(req: NextRequest) {
 
     revalidatePath('/blog')
     revalidatePath('/')
+    revalidatePath('/sitemap.xml')
+    revalidatePath('/blog/rss.xml')
     if (data?.category) revalidatePath(`/blog/${data.category}`)
 
     return NextResponse.json({ post: data }, { status: 201 })
