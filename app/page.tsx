@@ -1,4 +1,6 @@
 // app/page.tsx  ←  SERVER COMPONENT (без 'use client')
+// ✅ ФИКС (отзиви): датата на отзива вече се показва като "септември 2026" вместо суровия ISO низ
+//    "2026-09-12T09:23:09.555794+00:00" (виж reviewDateLabel). Невалидна/липсваща дата → не се показва.
 // ✅ ПРОМЯНА: Book схемата — priceCurrency BGN→EUR, без измислена datePublished, без празно image;
 //    ItemList на партньорските продукти — само вътрешни /produkt/[slug] адреси и без вложен Product
 //    (Product разметката живее на страниците на продуктите); "Над 6 500 фермери" в SEO_DEFAULTS е
@@ -199,6 +201,15 @@ interface Testimonial {
   product?: string
   review_date?: string
   verified?: boolean
+}
+
+// "2026-09-12T09:23:09.555794+00:00" → "септември 2026" ('' при невалидна дата).
+// timeZone е фиксиран, за да е еднакъв резултатът на сървъра и в браузъра.
+function reviewDateLabel(raw?: string): string {
+  if (!raw) return ''
+  const d = new Date(raw)
+  if (isNaN(d.getTime())) return ''
+  return d.toLocaleDateString('bg-BG', { month: 'long', year: 'numeric', timeZone: 'Europe/Sofia' })
 }
 
 interface FaqItem {
@@ -1662,8 +1673,8 @@ export default async function HomePage() {
                           <div className="testimonial-author-name">{t.name}</div>
                           <div className="testimonial-author-meta">
                             {t.location && <span className="testimonial-location">📍 {t.location}</span>}
-                            {t.location && t.review_date && <span className="testimonial-meta-dot" />}
-                            {t.review_date && <span className="testimonial-date">{t.review_date}</span>}
+                            {t.location && reviewDateLabel(t.review_date) && <span className="testimonial-meta-dot" />}
+                            {reviewDateLabel(t.review_date) && <span className="testimonial-date">{reviewDateLabel(t.review_date)}</span>}
                           </div>
                         </div>
                       </div>
