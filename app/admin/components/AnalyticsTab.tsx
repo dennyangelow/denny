@@ -1,5 +1,7 @@
 'use client'
-// app/admin/components/AnalyticsTab.tsx — v21
+// app/admin/components/AnalyticsTab.tsx — v22
+// ✅ v22: нова секция "👥 Клиенти" (нови vs повтарящи се, % повтарящи, време до втора поръчка, LTV) —
+//    <CustomerInsights> + computeCustomerStats() (./customerStats). Без нови заявки — смята се от `orders`.
 // ✅ v21: оста на приходите ползва символа от настройките (не твърдо '€');
 //    картата "1 год" показва уникалните за 365 дни (last365Unique), не за "всичко".
 // ✅ ПОПРАВКИ v20 (спрямо v19):
@@ -20,6 +22,8 @@ import type { AffiliateAnalytics, Order, OrderItem } from '@/lib/supabase'
 import type { PageViewStats } from '@/hooks/useAdminData'
 import { STATUS_LABELS } from '@/lib/constants'
 import { useCurrency } from './CurrencyContext'
+import { CustomerInsights } from './CustomerInsights'
+import { computeCustomerStats } from './customerStats'
 import {
   type Range, RANGE_OPTIONS, getRangeLabel, calcTrend,
   filterByRange, filterPrevPeriod, buildRevenueChart, getXAxisInterval,
@@ -615,6 +619,7 @@ export function AnalyticsTab({ analytics, pageViews, orders }: Props) {
   }, [filteredOrders, range])
 
   const rl = getRangeLabel(range)
+  const customerStats = useMemo(() => computeCustomerStats(orders, range), [orders, range])
 
   // ─── Render ────────────────────────────────────────────────────────────────
   return (
@@ -920,6 +925,9 @@ export function AnalyticsTab({ analytics, pageViews, orders }: Props) {
           </div>
         )
       })()}
+
+      <SectionDivider label="👥 Клиенти" color="#16a34a" bg="#f0fdf4" border="#bbf7d0" />
+      <CustomerInsights stats={customerStats} rangeLabel={rl} formatPrice={formatPrice} />
 
       <SectionDivider label="🔗 Affiliate Аналитика" color="#06b6d4" bg="#ecfeff" border="#a5f3fc" />
 

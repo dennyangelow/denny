@@ -1,5 +1,7 @@
 'use client'
-// app/admin/components/DashboardTab.tsx — v16
+// app/admin/components/DashboardTab.tsx — v17
+// ✅ v17: картата "Средна поръчка" (дублираше Quick Stats лентата) е заменена с "Повтарящи се клиенти"
+//    — % клиенти в периода, които вече са купували преди (computeCustomerStats, ./customerStats).
 // ✅ v16: оста на приходите ползва символа от настройките (не твърдо '€').
 // ✅ ПОДОБРЕНИЯ v15 (спрямо v14):
 //   - CallQueueCard е изнесена в общ shared компонент (./CallQueueCard) —
@@ -27,6 +29,7 @@ import { CallQueueCard } from './CallQueueCard'
 import { STATUS_LABELS } from '@/lib/constants'
 import { useCurrency } from './CurrencyContext'
 import { RangePicker } from './AnalyticsTab'
+import { computeCustomerStats } from './customerStats'
 import {
   type Range, getRangeLabel, calcTrend,
   filterByRange, filterPrevPeriod, buildRevenueChart, getXAxisInterval,
@@ -300,6 +303,7 @@ export function DashboardTab({
   }, [filteredOrders])
 
   const rl = getRangeLabel(range)
+  const customerStats = useMemo(() => computeCustomerStats(orders, range), [orders, range])
 
   const statCards = [
     {
@@ -333,10 +337,16 @@ export function DashboardTab({
       tab:'analytics', sub:affResult.approx ? '≈ приблизително' : `Всичко: ${(analytics?.total??0).toLocaleString()}`,
     },
     {
-      id:'avg', label:'Средна поръчка', value:formatPrice(stats.avgOrderValue),
-      icon:'📊', color:'#8b5cf6', bg:'#faf5ff', border:'#e9d5ff',
-      spark:sparklines.revenue, trend:null as null,
-      tab:'analytics', sub:`Тази сед.: ${formatPrice(stats.weekRevenue)}`,
+      id:'returning', label:`Повтарящи се клиенти (${rl})`,
+      value: customerStats.customersInRange ? `${customerStats.rangeRate.toFixed(1)}%` : '—',
+      icon:'🔁', color:'#8b5cf6', bg:'#faf5ff', border:'#e9d5ff',
+      spark:sparklines.orders,
+      trend: customerStats.customersInRange && customerStats.prevRangeRate > 0
+        ? { current:customerStats.rangeRate, prev:customerStats.prevRangeRate } : null,
+      tab:'analytics',
+      sub: customerStats.customersInRange
+        ? `${customerStats.returningInRange} от ${customerStats.customersInRange} клиенти${customerStats.lowRangeData ? ' · малко данни' : ''} · общо ${customerStats.repeatRate.toFixed(1)}%`
+        : 'Няма поръчки в периода',
     },
   ]
 
