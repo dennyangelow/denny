@@ -1,5 +1,8 @@
 'use client'
-// app/admin/components/OrdersTab.tsx — v12
+// app/admin/components/OrdersTab.tsx — v13
+// ✅ v13: ИЗТОЧНИК на поръчката (orders.utm_source, който вече се попълва и без UTM — виж lib/traffic-source.ts):
+//    колона "Източник" в таблицата, бадж в мобилната карта, филтър по източник (с брой поръчки),
+//    колона в CSV и търсене по източник. Поръчките отпреди промяната нямат източник → показват се като "—".
 // ✅ v12: избраните чекбоксове се чистят и при смяна на търсене/оферта/Discord филтър —
 //    преди скрити (невидими) поръчки оставаха избрани и влизаха в "Изтрий N" / масова смяна на статус.
 // ✅ v11: Трайно изтриване на поръчки (единично от модала + масово с чекбоксове) през
@@ -92,6 +95,42 @@ export const OFFER_META: Record<NonNullable<OfferType>, { label: string; icon: s
   post_purchase: { label: 'Post-purchase', icon: '⚡', color: '#dc2626', bg: '#fff1f2', border: '#fecaca' },
   cart_upsell:   { label: 'Ъпсел',         icon: '⬆️', color: '#7c3aed', bg: '#f5f3ff', border: '#ede9fe' },
   cross_sell:    { label: 'Крос-сел',       icon: '🔀', color: '#1d4ed8', bg: '#eff6ff', border: '#bfdbfe' },
+}
+
+// ─── ИЗТОЧНИК (utm_source) ────────────────────────────────────────────────────
+const SOURCE_META: Record<string, { label: string; icon: string; color: string; bg: string; border: string }> = {
+  facebook:  { label: 'Facebook',  icon: '📘', color: '#1d4ed8', bg: '#eff6ff', border: '#bfdbfe' },
+  instagram: { label: 'Instagram', icon: '📸', color: '#be185d', bg: '#fdf2f8', border: '#fbcfe8' },
+  tiktok:    { label: 'TikTok',    icon: '🎵', color: '#111827', bg: '#f3f4f6', border: '#d1d5db' },
+  youtube:   { label: 'YouTube',   icon: '▶️', color: '#dc2626', bg: '#fef2f2', border: '#fecaca' },
+  google:    { label: 'Google',    icon: '🔎', color: '#15803d', bg: '#f0fdf4', border: '#bbf7d0' },
+  viber:     { label: 'Viber',     icon: '💬', color: '#7c3aed', bg: '#f5f3ff', border: '#ddd6fe' },
+  direct:    { label: 'Директно',  icon: '🔗', color: '#6b7280', bg: '#f9fafb', border: '#e5e7eb' },
+}
+const SOURCE_FALLBACK = { icon: '🌐', color: '#92400e', bg: '#fffbeb', border: '#fde68a' }
+
+/** Нормализиран източник; '' = няма данни (стари поръчки). */
+export function orderSource(o: Order): string {
+  return (o.utm_source || '').trim().toLowerCase()
+}
+function sourceMeta(src: string) {
+  const m = SOURCE_META[src]
+  return m ?? { label: src, ...SOURCE_FALLBACK }
+}
+function SourceBadge({ o }: { o: Order }) {
+  const src = orderSource(o)
+  if (!src) return <span style={{ fontSize: 11, color: '#d1d5db' }}>—</span>
+  const m = sourceMeta(src)
+  return (
+    <span title={o.utm_campaign ? `Кампания: ${o.utm_campaign}` : undefined} style={{
+      display: 'inline-flex', alignItems: 'center', gap: 3, fontSize: 10.5, fontWeight: 700,
+      padding: '2px 8px', borderRadius: 99, border: `1px solid ${m.border}`,
+      background: m.bg, color: m.color, whiteSpace: 'nowrap' as const, maxWidth: 140,
+      overflow: 'hidden', textOverflow: 'ellipsis',
+    }}>
+      {m.icon} {m.label}
+    </span>
+  )
 }
 
 interface Props {
@@ -252,6 +291,7 @@ function OrderCard({ o, onOpen, onOpenCustomer, orderCount, formatPrice }: {
           )}
         </div>
         <div style={{ fontSize: 12, color: '#6b7280' }}>{o.customer_phone} · {o.customer_city}</div>
+        {orderSource(o) && <div style={{ marginTop: 5 }}><SourceBadge o={o} /></div>}
       </div>
 
       {/* Row 3: offer + total + date */}
@@ -292,6 +332,7 @@ export function OrdersTab({ orders, onStatusChange, onPaymentChange, initialOrde
   const [filter, setFilter]            = useState<OrderStatus>('all')
   const [offerFilter, setOfferFilter]  = useState<'all' | 'has_offer' | 'post_purchase' | 'cart_upsell' | 'cross_sell'>('all')
   const [discordFilter, setDiscordFilter] = useState<'all' | 'sent' | 'unsent'>('all')
+  const [sourceFilter, setSourceFilter]   = useState<string>('all')   // 'all' | '__none' | utm_source
   const [search, setSearch]            = useState('')
   const [page, setPage]                = useState(1)
   const [selected, setSelected]        = useState<Order | null>(null)
@@ -366,6 +407,19 @@ export function OrdersTab({ orders, onStatusChange, onPaymentChange, initialOrde
     return { unsent: unsent.length, sent: sent.length }
   }, [orders])
 
+  // ── Източници (за филтъра) — брой поръчки по utm_source ────────────────────
+  const sourceOptions = useMemo(() => {
+    const m = new Map<string, number>()
+    let none = 0
+    for (const o of orders) {
+      const s = orderSource(o)
+      if (!s) { none++; continue }
+      m.set(s, (m.get(s) || 0) + 1)
+    }
+    const list = Array.from(m.entries()).sort((a, b) => b[1] - a[1])
+    return { list, none }
+  }, [orders])
+
   // ── Offer stats ────────────────────────────────────────────────────────────
   const offerStats = useMemo(() => {
     const active     = orders.filter(o => o.status !== 'cancelled')
@@ -415,7 +469,13 @@ export function OrdersTab({ orders, onStatusChange, onPaymentChange, initialOrde
         if (discordFilter === 'unsent') return (o as any).discord_sent === false
         return true
       })
+      .filter(o => {
+        if (sourceFilter === 'all')    return true
+        if (sourceFilter === '__none') return !orderSource(o)
+        return orderSource(o) === sourceFilter
+      })
       .filter(o => !q ||
+        orderSource(o).includes(q) ||
         o.order_number?.toLowerCase().includes(q) ||
         o.customer_name?.toLowerCase().includes(q) ||
         o.customer_phone?.includes(q) ||
@@ -430,7 +490,7 @@ export function OrdersTab({ orders, onStatusChange, onPaymentChange, initialOrde
       return sortDir === 'asc' ? diff : -diff
     })
     return result
-  }, [orders, filter, offerFilter, discordFilter, search, sort, sortDir, activeDateRange])
+  }, [orders, filter, offerFilter, discordFilter, sourceFilter, search, sort, sortDir, activeDateRange])
 
   const totalPages   = Math.ceil(filtered.length / PAGE_SIZE)
   const paginated    = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
@@ -514,7 +574,7 @@ export function OrdersTab({ orders, onStatusChange, onPaymentChange, initialOrde
 
   const exportCSV = () => {
     const rows = [
-      ['Номер','Клиент','Телефон','Адрес','Град','Куриер','Статус','Оферта','PP Upsell','Discord','Сума','Дата'],
+      ['Номер','Клиент','Телефон','Адрес','Град','Куриер','Статус','Оферта','PP Upsell','Discord','Източник','Кампания','Сума','Дата'],
       ...filtered.map(o => {
         const ot = getOfferType(o)
         return [
@@ -525,6 +585,8 @@ export function OrdersTab({ orders, onStatusChange, onPaymentChange, initialOrde
           ot ? OFFER_META[ot].label : '—',
           (o as any).has_post_purchase_upsell ? 'Да' : '—',
           (o as any).discord_sent ? 'Да' : 'Не',
+          orderSource(o) || '—',
+          o.utm_campaign || '',
           Number(o.total).toFixed(2),
           new Date(o.created_at).toLocaleDateString('bg-BG'),
         ]
@@ -847,6 +909,24 @@ export function OrdersTab({ orders, onStatusChange, onPaymentChange, initialOrde
             {opt.label}
           </button>
         ))}
+
+        {/* ✅ v13 — филтър по източник */}
+        <span style={{ fontSize: 11, fontWeight: 700, color: '#9ca3af', marginLeft: 8, marginRight: 2 }}>🧭 Източник:</span>
+        <select value={sourceFilter}
+          onChange={e => { setSourceFilter(e.target.value); setPage(1); setChecked(new Set()) }}
+          style={{
+            padding: '4px 10px', borderRadius: 99, fontSize: 11.5, cursor: 'pointer', fontFamily: 'inherit',
+            border: `1px solid ${sourceFilter !== 'all' ? '#2d6a4f55' : 'var(--border)'}`,
+            background: sourceFilter !== 'all' ? '#f0fdf4' : '#fff',
+            color: sourceFilter !== 'all' ? '#065f46' : 'var(--muted)',
+            fontWeight: sourceFilter !== 'all' ? 700 : 500, outline: 'none',
+          }}>
+          <option value="all">Всички ({orders.length})</option>
+          {sourceOptions.list.map(([src, cnt]) => (
+            <option key={src} value={src}>{sourceMeta(src).icon} {sourceMeta(src).label} ({cnt})</option>
+          ))}
+          {sourceOptions.none > 0 && <option value="__none">— без данни ({sourceOptions.none})</option>}
+        </select>
       </div>
 
       {/* ── Bulk bar ── */}
@@ -908,6 +988,7 @@ export function OrdersTab({ orders, onStatusChange, onPaymentChange, initialOrde
                 <th style={{ padding: '11px 14px', textAlign: 'left' as const, fontSize: 11, fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase' as const, letterSpacing: '.05em', borderBottom: '1px solid var(--border)', background: '#f9fafb', whiteSpace: 'nowrap' as const }}>Куриер</th>
                 <SortTh label="Статус" field="status" sort={sort} dir={sortDir} onSort={handleSort} />
                 <th style={{ padding: '11px 14px', textAlign: 'left' as const, fontSize: 11, fontWeight: 700, color: '#7c3aed', textTransform: 'uppercase' as const, letterSpacing: '.05em', borderBottom: '1px solid var(--border)', background: '#f9fafb', whiteSpace: 'nowrap' as const }}>📣 Оферта</th>
+                <th style={{ padding: '11px 14px', textAlign: 'left' as const, fontSize: 11, fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase' as const, letterSpacing: '.05em', borderBottom: '1px solid var(--border)', background: '#f9fafb', whiteSpace: 'nowrap' as const }}>🧭 Източник</th>
                 <th style={{ padding: '11px 14px', textAlign: 'center' as const, fontSize: 11, fontWeight: 700, color: '#5865F2', textTransform: 'uppercase' as const, letterSpacing: '.05em', borderBottom: '1px solid var(--border)', background: '#f9fafb', whiteSpace: 'nowrap' as const }}>Discord</th>
                 <SortTh label="Сума"   field="total"  sort={sort} dir={sortDir} onSort={handleSort} />
                 <SortTh label="Дата"   field="date"   sort={sort} dir={sortDir} onSort={handleSort} />
@@ -915,7 +996,7 @@ export function OrdersTab({ orders, onStatusChange, onPaymentChange, initialOrde
             </thead>
             <tbody>
               {paginated.length === 0 && (
-                <tr><td colSpan={9} style={{ textAlign: 'center' as const, color: 'var(--muted)', padding: 48, fontSize: 14 }}>
+                <tr><td colSpan={10} style={{ textAlign: 'center' as const, color: 'var(--muted)', padding: 48, fontSize: 14 }}>
                   <div style={{ fontSize: 32, marginBottom: 8 }}>🔍</div>Няма поръчки
                 </td></tr>
               )}
@@ -976,6 +1057,10 @@ export function OrdersTab({ orders, onStatusChange, onPaymentChange, initialOrde
                       ) : (
                         <span style={{ fontSize: 11, color: '#d1d5db' }}>—</span>
                       )}
+                    </td>
+                    {/* Източник */}
+                    <td style={{ padding: rowPad, borderBottom: '1px solid #f5f5f5' }} onClick={() => setSelected(o)}>
+                      <SourceBadge o={o} />
                     </td>
                     {/* Discord column */}
                     <td style={{ padding: rowPad, borderBottom: '1px solid #f5f5f5', textAlign: 'center' as const }} onClick={() => setSelected(o)}>

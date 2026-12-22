@@ -1,5 +1,9 @@
 'use client'
-// app/admin/components/AutomationsTab.tsx — v6
+// app/admin/components/AutomationsTab.tsx — v7
+//
+// ПОПРАВКИ v7 (спрямо v6):
+//   ✅ Нов тригер order_delivered — "🔁 Доставена поръчка (повторна покупка)" (lib/automations.ts v11).
+//      Поллова логика: хваща наскоро доставени поръчки; забавянето на стъпка 1 (напр. 30 дни) се брои от засичането.
 //
 // ПОПРАВКИ v6 (спрямо v4):
 //   ✅ Падащото меню "темплейт" на стъпка вече се пълни от РЕАЛНАТА библиотека
@@ -67,9 +71,12 @@ const TRIGGER_OPTIONS = [
   //    се проверява всеки час.
   { value: 'order_placed',       label: '📦 Изпратена, но не доставена >24ч', ready: true },
   { value: 'cart_abandoned',     label: '🛍️ Количка, изоставена >2ч', ready: true },
+  { value: 'order_delivered',    label: '🔁 Доставена поръчка (повторна покупка)', ready: true },
   { value: 'tag_added',          label: '🏷️ Добавен таг', ready: false },
   { value: 'manual',             label: '✋ Ръчно (broadcast)', ready: false },
 ]
+
+const isPollTrigger = (t: string) => t === 'cart_abandoned' || t === 'order_placed' || t === 'order_delivered'
 
 // ✅ v3 — огледало на StepConditions в lib/automations.ts +
 //    sanitizeConditions() whitelist-а в workflows/[id]/route.ts. Добавяй
@@ -318,10 +325,12 @@ function WorkflowEditor({ workflow, onSaved, onCancel, templateOptions }: { work
               </option>
             ))}
           </select>
-          {(wf.trigger_type === 'cart_abandoned' || wf.trigger_type === 'order_placed') && (
+          {isPollTrigger(wf.trigger_type) && (
             <div style={{ fontSize: 11, color: '#6b7280', marginTop: 5, lineHeight: 1.5 }}>
               {wf.trigger_type === 'cart_abandoned'
                 ? 'Хваща колички, недокосвани над 2 часа и още неконвертирани.'
+                : wf.trigger_type === 'order_delivered'
+                ? 'Хваща поръчки, маркирани като "Доставена" през последните 3 дни (стари не се пипат). Сложи за стъпка 1 забавяне около 30 дни — писмото тръгва ~30 дни след доставката. Серията спира, ако клиентът междувременно поръча отново. Подходящо е да добавиш условие "Спри цялата серия ако купи междувременно".'
                 : 'Хваща поръчки със статус "Изпратена" от над 24 часа, още не маркирани като "Доставена". Нови/потвърдени поръчки не задействат нищо. Серията спира веднага щом поръчката стане "Доставена". Пратки, изпратени преди над 7 дни, не се пипат.'}
               {' '}Проверява се на всеки час. Забавянето на стъпка 1 се брои СЛЕД като записът е засечен — 0 дни 0 ч = прати веднага. Стъпка 2 с 1 ден = напомняне около 48-ия час.
             </div>
@@ -333,7 +342,7 @@ function WorkflowEditor({ workflow, onSaved, onCancel, templateOptions }: { work
       <StepEditor
         steps={wf.steps}
         onChange={steps => setWf({ ...wf, steps })}
-        pollTrigger={wf.trigger_type === 'cart_abandoned' || wf.trigger_type === 'order_placed'}
+        pollTrigger={isPollTrigger(wf.trigger_type)}
         templateOptions={templateOptions}
       />
 
@@ -421,7 +430,7 @@ function WorkflowCard({ wf, onEdit, onChanged }: { wf: Workflow; onEdit: () => v
 
 interface LastTick {
   at: string; processed: number; sent: number; errors: number; firstError: string | null
-  poll?: { staleOrders: number; staleCarts: number; newEnrollments: number }
+  poll?: { staleOrders: number; staleCarts: number; newEnrollments: number; deliveredOrders?: number }
 }
 
 function minutesAgo(iso: string): number {
@@ -449,7 +458,7 @@ function HealthBanner({ tick, onRun, running }: { tick: LastTick | null; onRun: 
             <b>{stale ? '⚠️ Cron-ът не е тиктал' : '✅ Последно пускане'} {ago(min!)}</b>
             {' · '}
             {tick.poll
-              ? `намерени: ${tick.poll.staleOrders} изпратени поръчки >24ч (недоставени), ${tick.poll.staleCarts} колички >2ч · нови записвания: ${tick.poll.newEnrollments}`
+              ? `намерени: ${tick.poll.staleOrders} изпратени поръчки >24ч (недоставени), ${tick.poll.staleCarts} колички >2ч${tick.poll.deliveredOrders != null ? `, ${tick.poll.deliveredOrders} наскоро доставени` : ''} · нови записвания: ${tick.poll.newEnrollments}`
               : 'без данни за кандидати'}
             {' · '}изпратени писма: {tick.sent}
             {tick.errors > 0 && <> · <b>грешки: {tick.errors}</b>{tick.firstError ? ` (${tick.firstError.slice(0, 120)})` : ''}</>}

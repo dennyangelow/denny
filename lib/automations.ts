@@ -1,4 +1,19 @@
-// lib/automations.ts — v10
+// lib/automations.ts — v11
+//
+// ПОПРАВКИ v11 (спрямо v10) — нов тригер order_delivered ("повторна покупка"):
+//   ✅ pollTriggers() хваща поръчки със статус 'delivered', доставени през последните
+//      DELIVERED_MAX_AGE_DAYS (3) дни, и записва клиента в активните workflows с
+//      trigger_type = 'order_delivered'. Забавянето на стъпка 1 (напр. 30 дни) се брои
+//      от засичането, т.е. почти от доставката. Стари доставени поръчки НЕ се пипат —
+//      при активиране няма да тръгне лавина от писма към стари клиенти.
+//   ✅ Guard преди всяко писмо (context.trigger_kind === 'delivered'): поръчката още трябва да е
+//      'delivered', и клиентът (по имейл) не трябва да има по-нова поръчка след доставката —
+//      ако вече е купил отново, серията спира (целта е постигната).
+//   ✅ Guard-ът за 'shipped' (order_placed) е непроменен.
+//   ✅ PollStats има ново поле deliveredOrders (показва се в last_tick; старите записи без него не чупят нищо).
+//
+// ПОПРАВКИ v10 (спрямо v9) — логика на "Изоставена поръчка":
+//   (непроменено, виж по-долу)
 //
 // ПОПРАВКИ v10 (спрямо v9) — логика на "Изоставена поръчка":
 //   ✅ Тригерът order_placed вече хваща поръчки със статус 'shipped'
@@ -90,7 +105,7 @@ async function getLeadOrderStats(email: string): Promise<LeadOrderStats | null> 
   return data as LeadOrderStats | null
 }
 
-interface PollStats { staleOrders: number; staleCarts: number; newEnrollments: number }
+interface PollStats { staleOrders: number; staleCarts: number; newEnrollments: number; deliveredOrders?: number }
 
 const MAX_SEND_ATTEMPTS = 3
 const LEASE_MINUTES     = 15   // колко "заключваме" enrollment-а, докато го обработваме
@@ -104,6 +119,10 @@ const BACKOFF_MINUTES = [15, 60, 240]
 
 // ✅ v10 — пратки, изпратени преди повече от толкова дни, не се пипат от тригера.
 const SHIPPED_MAX_AGE_DAYS = 7
+
+// ✅ v11 — тригерът order_delivered записва само поръчки, доставени през последните толкова дни
+//    (hourly tick-ът ги хваща още първия ден; по-старите се игнорират нарочно).
+const DELIVERED_MAX_AGE_DAYS = 3
 
 /** Записва lead-а във всички АКТИВНИ workflows от даден trigger_type (само НОВИ enrollments се връщат). */
 export async function enrollLead(
@@ -218,7 +237,7 @@ async function findOrCreateLead(email: string, name: string | null, source: stri
  * дизайн: enrollLead() пропуска вече съществуващ (workflow_id, lead_id).
  */
 async function pollTriggers(): Promise<PollStats> {
-  const stats: PollStats = { staleOrders: 0, staleCarts: 0, newEnrollments: 0 }
+  const stats: PollStats = { staleOrders: 0, staleCarts: 0, newEnrollments: 0, deliveredOrders: 0 }
   // ── Изпратени поръчки, които още не са доставени >24ч ──────────────
   //    (ръчен процес: 'new'/'confirmed' не задействат нищо — виж v10)
   const shippedCutoff = new Date(Date.now() - 24 * 3600000).toISOString()
@@ -241,6 +260,30 @@ async function pollTriggers(): Promise<PollStats> {
     stats.newEnrollments += await enrollPoll('order_placed', leadId, {
       order_id: o.id, order_number: o.order_number, total: o.total,
       tracking_number: o.tracking_number || '', courier: o.courier || '',
+      items: (o as any).order_items || [],
+    }, 'order_id')
+  }
+
+  // ── ✅ v11: наскоро доставени поръчки → серия "повторна покупка" ──────────────────
+  const deliveredLimit = new Date(Date.now() - DELIVERED_MAX_AGE_DAYS * 24 * 3600000).toISOString()
+  const { data: deliveredOrders } = await supabaseAdmin
+    .from('orders')
+    .select('id, customer_email, customer_name, order_number, total, delivered_at, order_items(product_name, quantity)')
+    .eq('status', 'delivered')
+    .not('delivered_at', 'is', null)
+    .gt('delivered_at', deliveredLimit)
+    .not('customer_email', 'is', null)
+    .limit(100)
+
+  stats.deliveredOrders = (deliveredOrders || []).length
+  for (const o of deliveredOrders || []) {
+    if (!o.customer_email) continue
+    const leadId = await findOrCreateLead(o.customer_email, o.customer_name || null, 'order')
+    if (!leadId) continue
+    stats.newEnrollments += await enrollPoll('order_delivered', leadId, {
+      trigger_kind: 'delivered',
+      order_id: o.id, order_number: o.order_number, total: o.total,
+      delivered_at: o.delivered_at,
       items: (o as any).order_items || [],
     }, 'order_id')
   }
@@ -420,7 +463,29 @@ async function runStep(enr: EnrollmentRow): Promise<{ sent: boolean; error?: str
   //    поръчката вече е потвърдена / количката вече е конвертирана
   //    междувременно, спираме — не пращаме "довърши поръчката" на човек,
   //    който вече е платил.
-  if (enr.context?.order_id) {
+  if (enr.context?.order_id && enr.context?.trigger_kind === 'delivered') {
+    // ✅ v11 — "повторна покупка": поръчката още е доставена и клиентът не е купил пак след нея
+    const { data: order } = await supabaseAdmin
+      .from('orders').select('status, delivered_at').eq('id', enr.context.order_id).maybeSingle()
+    if (!order || order.status !== 'delivered') {
+      await supabaseAdmin.from('workflow_enrollments')
+        .update({ status: 'exited', last_error: 'поръчката вече не е "delivered" (върната/отказана)', updated_at: now }).eq('id', enr.id)
+      return { sent: false }
+    }
+    const since = order.delivered_at || enr.context.delivered_at || enr.created_at
+    const { data: newer } = await supabaseAdmin
+      .from('orders').select('id')
+      .ilike('customer_email', email.replace(/[\\%_]/g, m => '\\' + m))
+      .neq('id', enr.context.order_id)
+      .neq('status', 'cancelled')
+      .gt('created_at', since)
+      .limit(1)
+    if (newer && newer.length > 0) {
+      await supabaseAdmin.from('workflow_enrollments')
+        .update({ status: 'exited', last_error: 'купил е отново след доставката — целта е постигната', updated_at: now }).eq('id', enr.id)
+      return { sent: false }
+    }
+  } else if (enr.context?.order_id) {
     const { data: order } = await supabaseAdmin
       .from('orders').select('status').eq('id', enr.context.order_id).maybeSingle()
     if (!order || order.status !== 'shipped') {
@@ -552,7 +617,7 @@ export async function processDueEnrollments(
 ): Promise<{ processed: number; sent: number; errors: string[]; poll: PollStats }> {
   const errors: string[] = []
   let sent = 0
-  let poll: PollStats = { staleOrders: 0, staleCarts: 0, newEnrollments: 0 }
+  let poll: PollStats = { staleOrders: 0, staleCarts: 0, newEnrollments: 0, deliveredOrders: 0 }
 
   // ✅ едно сканиране на orders/abandoned_carts преди обичайната опашка от
   //    дължими стъпки — вижте pollTriggers() по-горе.

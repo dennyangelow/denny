@@ -1,5 +1,6 @@
 'use client'
-// app/admin/components/OrderModal.tsx — v9
+// app/admin/components/OrderModal.tsx — v10
+// ✅ v10: полето "Източник" се показва винаги (при стари поръчки — "няма данни"), с име на канала и кампания.
 // ✅ v9: бутон 🗑 за трайно изтриване (отваря DeleteOrdersDialog в OrdersTab през onDelete)
 // ✅ Детайли таб: всички offer типове се маркират в таблицата (⚡ PP, ⬆️ Upsell, 🔀 Cross)
 // ✅ Детайли таб: чист финансов breakdown (subtotal без PP + PP добавка + доставка = общо)
@@ -13,7 +14,7 @@ import type { Order } from '@/lib/supabase'
 import { STATUS_LABELS, PAYMENT_LABELS, PAYMENT_STATUS_LABELS, COURIER_LABELS } from '@/lib/constants'
 import { useCurrency } from './CurrencyContext'
 import { toast } from '@/components/ui/Toast'
-import { getOfferTypes, OFFER_META } from './OrdersTab'
+import { getOfferTypes, OFFER_META, orderSource } from './OrdersTab'
 
 interface Props {
   order: Order
@@ -436,14 +437,14 @@ export function OrderModal({ order, onClose, onStatusChange, onPaymentChange, on
                       </div>
                     )}
                     {/* UTM */}
-                    {(order.utm_source || order.utm_campaign) && (
-                      <div className="ii">
-                        <div className="il">UTM</div>
-                        <div className="iv" style={{ fontSize: 11, fontFamily: 'monospace', color: '#6b7280' }}>
-                          {[order.utm_source, order.utm_campaign].filter(Boolean).join(' / ')}
-                        </div>
+                    <div className="ii">
+                      <div className="il">🧭 Източник</div>
+                      <div className="iv" style={{ fontSize: 12, color: orderSource(order) ? '#111' : '#9ca3af', fontWeight: orderSource(order) ? 600 : 400 }}>
+                        {orderSource(order)
+                          ? [order.utm_source, order.utm_campaign].filter(Boolean).join(' / ')
+                          : 'няма данни (поръчка преди проследяването)'}
                       </div>
-                    )}
+                    </div>
                   </div>
                 </div>
 

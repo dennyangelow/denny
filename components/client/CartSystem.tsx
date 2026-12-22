@@ -1,5 +1,7 @@
 'use client'
-// components/client/CartSystem.tsx — v13
+// components/client/CartSystem.tsx — v14
+// ✅ v14: поръчката получава източник и когато линкът няма UTM (referrer / приложение / първи досег до 30 дни) —
+//    виж lib/traffic-source.ts. Явните UTM имат предимство, както досега.
 // ✅ НОВО: cart:add event listener → OwnProduktClient изпраща CartItem директно
 //    (CartSystem е единственият owner на state — без директен localStorage от product)
 // ✅ Econt cities regex разширен: поддържа цифри и () в имена на градове
@@ -10,6 +12,7 @@
 import React, { useState, useCallback, useEffect, useRef, useMemo } from 'react'
 import { createPortal } from 'react-dom'
 import Image from 'next/image'
+import { resolveOrderSource } from '@/lib/traffic-source'
 
 // ✅ ФИКС: 'Outfit' беше регистриран тук, но CartHeaderButton (винаги видим в
 //    header-а на ВСЯКА страница) живее в същия модул — затова Outfit се
@@ -1707,8 +1710,8 @@ function CartDrawer({
           courier: 'econt', econt_office_code: econtOfficeCode,
           payment_method: 'cod',
           items: orderItems.map(({ from_offer, ...rest }) => rest),
-          // ✅ UTM от първата страница на сесията (запазва ги PageViewTracker в sessionStorage 'da_utm')
-          ...(() => { try { const u = JSON.parse(sessionStorage.getItem('da_utm') || '{}'); return { utm_source: u.utm_source || undefined, utm_campaign: u.utm_campaign || undefined } } catch { return {} } })(),
+          // ✅ Източник на поръчката: явни UTM → referrer/приложение → първи досег (виж lib/traffic-source.ts)
+          ...resolveOrderSource(),
           subtotal: +subtotal.toFixed(2), shipping: +shipping.toFixed(2), total: +total.toFixed(2),
           invoice: invoice.type !== 'none' ? (({ _savedType, ...inv }) => inv)(invoice) : null,
         }),

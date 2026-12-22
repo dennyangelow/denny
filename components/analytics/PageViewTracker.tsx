@@ -1,5 +1,9 @@
 'use client'
-// components/analytics/PageViewTracker.tsx — v3
+// components/analytics/PageViewTracker.tsx — v4
+// ✅ v4: резервен източник за поръчките. Когато линкът няма UTM, на първата страница от сесията се
+//    извежда откъде идва клиентът (referrer / вграден браузър на Facebook, Instagram, TikTok) и се
+//    запазва за CartSystem (виж lib/traffic-source.ts). Към /api/analytics/page-view се праща СЪЩОТО
+//    като досега — статистиката за посещения не се променя.
 // ✅ v3: "собствено устройство". Отвори веднъж dennyangelow.com/?da_internal=1 на всяко твое
 //    устройство (компютър, телефон) — оттам нататък посещенията му се маркират is_internal и НЕ влизат
 //    в статистиката, дори IP-то ти да се смени. Изключване: ?da_internal=0.
@@ -20,6 +24,7 @@
 
 import { useEffect } from 'react'
 import { usePathname } from 'next/navigation'
+import { recordLandingSource } from '@/lib/traffic-source'
 
 const VISITOR_KEY = 'da_vid'   // localStorage — постоянен
 const SESSION_KEY = 'da_sid'   // sessionStorage — за таба
@@ -86,6 +91,8 @@ export function PageViewTracker() {
         if (campaign.utm_source || campaign.utm_campaign) {
           sessionStorage.setItem(UTM_KEY, JSON.stringify(campaign))
         }
+        // ✅ v4 — резервен източник (само за поръчките; не се праща към page-view)
+        recordLandingSource(campaign.utm_source)
       }
 
       fetch('/api/analytics/page-view', {
