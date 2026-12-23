@@ -1,6 +1,11 @@
 'use client'
-// app/admin/page.tsx — v11
-// ✅ v11: пълният списък с leads се тегли само при отваряне на таб Email (loadFullLeads от
+// app/admin/page.tsx — v13
+// ✅ v13: ФИКС "празни контакти" — таб 👥 Контакти (id 'leads') вече тегли ПЪЛНИЯ списък (loadFullLeads) и го показва
+//    само когато е зареден (преди това получаваше лекия списък без имена, телефони и наръчници). Базиран е на v11
+//    (лекото зареждане + брояч в Настройки са запазени). Табът 📧 Имейл вече не зависи от контактите.
+// ✅ v12: брояч "нови контакти" до 👥 Контакти (уникални имейли, добавени след последното отваряне на таба;
+//    localStorage); при първо зареждане няма брояч. Работи и с лекия списък (нужни са само email и created_at).
+// ✅ v11 (по-долу): пълният списък с leads се тегли само при отваряне на таб// ✅ v11: пълният списък с leads се тегли само при отваряне на таб Email (loadFullLeads от
 //    useAdminData v22); таблото ползва лек списък. Settings брои абонатите от stats.leads.
 // ✅ v10: (1) useAutoMarkAdminDevice() — при влизане в админа устройството се маркира като "мое"
 //    (посещенията му не влизат в статистиките); (2) карта <InternalDeviceCard /> в таб Настройки.
@@ -23,11 +28,12 @@
 //    живее там (подтаб), не в Маркетинг.
 // ✅ v7: onOpenCustomer от DashboardTab → превключва на Поръчки и отваря CustomerProfileModal
 
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useMemo } from 'react'
 import { Sidebar }            from './components/Sidebar'
 import { DashboardTab }       from './components/DashboardTab'
 import { OrdersTab }          from './components/OrdersTab'
 import { EmailTab }           from './components/EmailTab'
+import { LeadsTab }           from './components/LeadsTab'
 import { ContentTab }         from './components/ContentTab'
 import { BlogTab }            from './components/BlogTab'
 import { AnalyticsTab }       from './components/AnalyticsTab'
@@ -137,7 +143,42 @@ export default function AdminPage() {
   useEffect(() => { setMobileOpen(false) }, [tab])
 
   // ✅ v11: пълните leads — само когато са нужни
-  useEffect(() => { if (tab === 'email') loadFullLeads() }, [tab, loadFullLeads])
+  useEffect(() => { if (tab === 'leads') loadFullLeads() }, [tab, loadFullLeads])
+
+  // ✅ v12 — нови контакти от последното отваряне на таб "Контакти"
+  const [leadsSeenAt, setLeadsSeenAt] = useState<number | null>(null)
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem('admin_leads_seen_at')
+      if (raw && !isNaN(Number(raw))) setLeadsSeenAt(Number(raw))
+      else { const now = Date.now(); localStorage.setItem('admin_leads_seen_at', String(now)); setLeadsSeenAt(now) }
+    } catch { setLeadsSeenAt(Date.now()) }
+  }, [])
+  const markLeadsSeen = useCallback(() => {
+    const now = Date.now()
+    setLeadsSeenAt(now)
+    try { localStorage.setItem('admin_leads_seen_at', String(now)) } catch {}
+  }, [])
+  // отварянето на таба и излизането от него нулират брояча (нови, дошли докато гледаш, не се губят)
+  useEffect(() => {
+    if (tab !== 'leads') return
+    markLeadsSeen()
+    return () => markLeadsSeen()
+  }, [tab, markLeadsSeen])
+  const newLeads = useMemo(() => {
+    if (leadsSeenAt == null || tab === 'leads') return 0
+    const firstSeen = new Map<string, number>()   // имейл → най-ранна дата (един човек = един контакт)
+    for (const l of leads) {
+      const t = new Date(l.created_at).getTime()
+      if (isNaN(t)) continue
+      const key = (l.email || l.id).toLowerCase()
+      const prev = firstSeen.get(key)
+      if (prev === undefined || t < prev) firstSeen.set(key, t)
+    }
+    let n = 0
+    firstSeen.forEach(t => { if (t > leadsSeenAt) n++ })
+    return n
+  }, [leads, leadsSeenAt, tab])
 
   const handleViewOrder = useCallback((o: Order) => {
     setViewOrder(o)
@@ -163,6 +204,7 @@ export default function AdminPage() {
           tab={tab}
           setTab={setTab}
           newOrders={stats.newOrders}
+          newLeads={newLeads}
           mobileOpen={mobileOpen}
           setMobileOpen={setMobileOpen}
         />
@@ -195,9 +237,10 @@ export default function AdminPage() {
 
           {/* ✅ ФИКС: без `as string` кастa — 'email' вече е част от TabId
               директно от lib/constants.ts NAV_ITEMS. */}
-          {tab === 'email' && (leadsFull
-            ? <EmailTab leads={leads} />
+          {tab === 'leads' && (leadsFull
+            ? <LeadsTab leads={leads} />
             : <p style={{ padding: 28, color: '#6b7280', fontSize: 14 }}>Зарежда контактите…</p>)}
+          {tab === 'email' && <EmailTab />}
           {tab === 'content'      && <ContentTab />}
           {tab === 'blog'         && <BlogTab />}
           {tab === 'marketing'    && <MarketingTab />}

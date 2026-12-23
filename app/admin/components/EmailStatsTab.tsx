@@ -102,7 +102,7 @@ function WorkflowStatusCard({ wf }: { wf: WorkflowStat }) {
       </div>
       {!wf.active && (
         <div style={{ fontSize: 11.5, color: '#92400e', marginTop: 8 }}>
-          Спряна е — нови контакти няма да влизат в тази автоматизация, докато не я активираш.
+          Спряна е — нови контакти не влизат и вече записаните са на пауза (писма не се пращат), докато не я активираш.
         </div>
       )}
       {showErrors && wf.sampleErrors.length > 0 && (

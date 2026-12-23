@@ -1,5 +1,8 @@
 'use client'
-// app/admin/components/EmailTab.tsx — v2
+// app/admin/components/EmailTab.tsx — v3
+// ✅ v3: подтабът "👥 Листа" е преместен в отделен таб 👥 Контакти (app/admin/page.tsx → <LeadsTab />).
+//    Тук остават само: Статистики, Автоматизации, Темплейти (машината около контактите). Началният подтаб е
+//    "Автоматизации". Props `leads` се приема за обратна съвместимост, но вече не се ползва.
 //
 // ПОПРАВКИ v2 (спрямо v1):
 //   ✅ НОВ подтаб "📝 Темплейти" (EmailTemplatesTab.tsx) — Фаза 3, админ-
@@ -16,26 +19,24 @@
 // (.mkt-tab), за да няма скрита зависимост между двата файла.
 
 import { useState } from 'react'
-import { LeadsTab } from './LeadsTab'
 import { EmailStatsTab } from './EmailStatsTab'
 import { AutomationsTab } from './AutomationsTab'
 import { EmailTemplatesTab } from './EmailTemplatesTab'
 import type { Lead } from '@/lib/supabase'
 
 interface Props {
-  leads: Lead[]
+  leads?: Lead[]   // не се ползва (листата е в таб Контакти) — оставен, за да не чупи стария повик
 }
 
 const SECTIONS = [
-  { id: 'leads',        label: '👥 Листа' },
-  { id: 'stats',        label: '📊 Статистики' },
   { id: 'automations',  label: '⚙️ Автоматизации' },
+  { id: 'stats',        label: '📊 Статистики' },
   { id: 'templates',    label: '📝 Темплейти' },
 ] as const
 type Section = typeof SECTIONS[number]['id']
 
-export function EmailTab({ leads }: Props) {
-  const [section, setSection] = useState<Section>('leads')
+export function EmailTab(_props: Props) {
+  const [section, setSection] = useState<Section>('automations')
 
   return (
     <div>
@@ -61,7 +62,6 @@ export function EmailTab({ leads }: Props) {
         ))}
       </div>
 
-      {section === 'leads'       && <LeadsTab leads={leads} />}
       {section === 'stats'       && <EmailStatsTab />}
       {section === 'automations' && <AutomationsTab />}
       {section === 'templates'   && <EmailTemplatesTab />}

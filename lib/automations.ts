@@ -1,4 +1,23 @@
-// lib/automations.ts — v11
+// lib/automations.ts — v12
+//
+// ПОПРАВКИ v12 (спрямо v11):
+//   ✅ "Спри" вече НАИСТИНА спира: enrollments на workflow с active=false не се
+//      обработват (нито в tick-а, нито в runStep). Те остават 'active' и продължават,
+//      когато пуснеш workflow-а отново. Спрените не пречат на опашката (преди
+//      30-те най-стари дължими можеха да са все от спрян workflow).
+//   ✅ Защита от "лавина" след пауза/авария: ако дължима стъпка е закъсняла над
+//      OVERDUE_EXIT_DAYS (7) дни, enrollment-ът излиза ("изоставена"), вместо
+//      да изпрати стар имейл (напр. "довърши количката" 2 седмици по-късно).
+//   ✅ Условията "отворил/кликнал предходното писмо" вече не прескачат стъпка 1
+//      (няма предходно писмо → условието не важи). Иначе се гледа последното ПРАТЕНО
+//      писмо от серията (не строго step-1, което липсва при прескочена стъпка).
+//   ✅ Amazon SES sandbox ("Email address is not verified") се разпознава: enrollment-ът
+//      излиза веднага с маркер [SES-SANDBOX] (вместо 3 безсмислени опита) и tick-ът
+//      показва ясна грешка. След като SES получи production access, върни ги с
+//      "retry-failed".
+//   ✅ Нови лийдове от поръчка/количка получават таг 'customer' / 'cart', за да се
+//      различават от хората, записали се за наръчник (виж broadcast филтъра).
+//
 //
 // ПОПРАВКИ v11 (спрямо v10) — нов тригер order_delivered ("повторна покупка"):
 //   ✅ pollTriggers() хваща поръчки със статус 'delivered', доставени през последните
@@ -89,6 +108,7 @@ interface EnrollmentRow {
   //    { cart_id, items, total } за cart_abandoned.
   context: Record<string, any>
   created_at: string
+  next_run_at?: string
   leads?: { email: string; name?: string | null; subscribed?: boolean | null; tags?: string[] | null } | null
 }
 
@@ -123,6 +143,12 @@ const SHIPPED_MAX_AGE_DAYS = 7
 // ✅ v11 — тригерът order_delivered записва само поръчки, доставени през последните толкова дни
 //    (hourly tick-ът ги хваща още първия ден; по-старите се игнорират нарочно).
 const DELIVERED_MAX_AGE_DAYS = 3
+
+// ✅ v12 — дължима стъпка, закъсняла над толкова дни, не се праща (вече е неактуална).
+const OVERDUE_EXIT_DAYS = 7
+
+// ✅ v12 — Amazon SES още е в sandbox: праща се само до потвърдени адреси.
+const isSesSandboxError = (m: string) => /not verified|identities failed the check/i.test(m)
 
 /** Записва lead-а във всички АКТИВНИ workflows от даден trigger_type (само НОВИ enrollments се връщат). */
 export async function enrollLead(
@@ -223,7 +249,11 @@ async function findOrCreateLead(email: string, name: string | null, source: stri
 
   const { data: created, error } = await supabaseAdmin
     .from('leads')
-    .insert({ email: cleanEmail, name, source, subscribed: true, created_at: new Date().toISOString() })
+    .insert({
+      email: cleanEmail, name, source, subscribed: true,
+      tags: [source === 'order' ? 'customer' : 'cart'],   // ✅ v12: различава купувачи/колички от абонати на наръчник
+      created_at: new Date().toISOString(),
+    })
     .select('id').single()
   if (error) { console.error('[automations] findOrCreateLead:', error.message); return null }
   return created?.id ?? null
@@ -326,13 +356,15 @@ async function claim(enr: EnrollmentRow): Promise<boolean> {
 
 // ✅ v8 — exponential backoff + ясен [DEAD-LETTER] маркер при окончателен отказ.
 async function recordFailure(enr: EnrollmentRow, message: string): Promise<string> {
+  const sandbox  = isSesSandboxError(message)
   const attempts = (enr.attempts || 0) + 1
-  const giveUp   = attempts >= MAX_SEND_ATTEMPTS
+  // ✅ v12: sandbox грешката не се лекува с повторен опит — излизаме веднага
+  const giveUp   = sandbox || attempts >= MAX_SEND_ATTEMPTS
   const backoffMinutes = BACKOFF_MINUTES[Math.min(attempts - 1, BACKOFF_MINUTES.length - 1)]
 
   const updates: Record<string, any> = {
     attempts,
-    last_error: (giveUp ? '[DEAD-LETTER] ' : '') + message.slice(0, 480),
+    last_error: (sandbox ? '[SES-SANDBOX] ' : giveUp ? '[DEAD-LETTER] ' : '') + message.slice(0, 470),
     status:     giveUp ? 'exited' : 'active',
     updated_at: new Date().toISOString(),
   }
@@ -342,6 +374,9 @@ async function recordFailure(enr: EnrollmentRow, message: string): Promise<strin
 
   await supabaseAdmin.from('workflow_enrollments').update(updates).eq('id', enr.id)
 
+  if (sandbox) {
+    return `SES е в sandbox — адресът не е потвърден. Поискай production access в Amazon SES: ${message}`
+  }
   return giveUp
     ? `опит ${attempts}/${MAX_SEND_ATTEMPTS}, отказано (dead-letter): ${message}`
     : `опит ${attempts}/${MAX_SEND_ATTEMPTS}, следващ опит след ${backoffMinutes} мин: ${message}`
@@ -409,18 +444,24 @@ async function checkConditions(
     }
   }
 
-  if (c.require_opened_previous_step || c.require_clicked_previous_step) {
-    const { data: prevLog } = await supabaseAdmin
+  // ✅ v12: на стъпка 1 няма предходно писмо → условието не важи. Иначе гледаме
+  //    последното ПРАТЕНО писмо от серията (при прескочена стъпка step-1 няма лог).
+  if ((c.require_opened_previous_step || c.require_clicked_previous_step) && step.step_number > 1) {
+    const { data: prevLogs } = await supabaseAdmin
       .from('email_logs').select('opened_at, clicked_at')
       .eq('lead_id', enr.lead_id)
       .eq('sequence_name', `workflow:${step.workflow_id}`)
-      .eq('step_number', step.step_number - 1)
-      .maybeSingle()
-    if (c.require_opened_previous_step && !prevLog?.opened_at) {
-      return { action: 'skip', reason: 'предходното писмо не е отворено' }
-    }
-    if (c.require_clicked_previous_step && !prevLog?.clicked_at) {
-      return { action: 'skip', reason: 'няма клик в предходното писмо' }
+      .lt('step_number', step.step_number)
+      .order('step_number', { ascending: false })
+      .limit(1)
+    const prevLog = prevLogs?.[0]
+    if (prevLog) {
+      if (c.require_opened_previous_step && !prevLog.opened_at) {
+        return { action: 'skip', reason: 'предходното писмо не е отворено' }
+      }
+      if (c.require_clicked_previous_step && !prevLog.clicked_at) {
+        return { action: 'skip', reason: 'няма клик в предходното писмо' }
+      }
     }
   }
 
@@ -428,7 +469,20 @@ async function checkConditions(
 }
 
 async function runStep(enr: EnrollmentRow): Promise<{ sent: boolean; error?: string }> {
+  // ✅ v12: спрян workflow → не пипаме enrollment-а (остава 'active', чака пускане)
+  const { data: wf } = await supabaseAdmin
+    .from('workflows').select('active').eq('id', enr.workflow_id).maybeSingle()
+  if (!wf?.active) return { sent: false }
+
   if (!(await claim(enr))) return { sent: false }   // друг изпълнител го държи / още не е дължим
+
+  // ✅ v12: твърде закъсняла стъпка (напр. след дълга пауза) → не пращаме стар имейл
+  if (enr.next_run_at && Date.now() - new Date(enr.next_run_at).getTime() > OVERDUE_EXIT_DAYS * 86400000) {
+    await supabaseAdmin.from('workflow_enrollments')
+      .update({ status: 'exited', last_error: `изоставена — закъсняла над ${OVERDUE_EXIT_DAYS} дни (workflow е бил спрян или cron-ът не е работил)`, updated_at: new Date().toISOString() })
+      .eq('id', enr.id)
+    return { sent: false }
+  }
 
   const nextStepNumber = enr.current_step + 1
   const now = new Date().toISOString()
@@ -627,10 +681,15 @@ export async function processDueEnrollments(
     errors.push(`pollTriggers: ${e.message}`)
   }
 
-  const { data: due } = await supabaseAdmin
+  // ✅ v12: само enrollments на АКТИВНИ workflows
+  const { data: activeWfs } = await supabaseAdmin.from('workflows').select('id').eq('active', true)
+  const activeIds = (activeWfs || []).map(w => w.id)
+
+  const { data: due } = activeIds.length === 0 ? { data: [] as any[] } : await supabaseAdmin
     .from('workflow_enrollments')
     .select('*, leads(email, name, subscribed, tags)')
     .eq('status', 'active')
+    .in('workflow_id', activeIds)
     .lte('next_run_at', new Date().toISOString())
     .order('next_run_at', { ascending: true })
     .limit(limit)

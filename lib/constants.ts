@@ -1,4 +1,6 @@
 // lib/constants.ts
+// ✅ нов таб 'leads' (👥 Контакти) — листата с контакти е отделно от 📧 Имейл (статистики, автоматизации, темплейти).
+//    Картата "Leads" в Дашборда вече води към него (tab:'leads').
 
 export const STATUS_LABELS: Record<string, { label: string; color: string; bg: string }> = {
   new:       { label: 'Нова',        color: '#92400e', bg: '#fef3c7' },
@@ -32,7 +34,8 @@ export const NAV_ITEMS = [
   { id: 'dashboard',    icon: '▦',  label: 'Дашборд'      },
   { id: 'analytics',    icon: '▲',  label: 'Аналитика'    },
   { id: 'orders',       icon: '◫',  label: 'Поръчки'      },
-  { id: 'email',        icon: '📧', label: 'Email' },
+  { id: 'leads',        icon: '👥', label: 'Контакти'     },
+  { id: 'email',        icon: '📧', label: 'Имейл'        },
   { id: 'content',      icon: '✦',  label: 'Продукти'     },
   { id: 'blog',         icon: '📝', label: 'Блог'         },
   { id: 'marketing',    icon: '📣', label: 'Маркетинг'    },

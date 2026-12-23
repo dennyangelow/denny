@@ -1,5 +1,11 @@
 'use client'
-// app/admin/components/SettingsTab.tsx — v12
+// app/admin/components/SettingsTab.tsx — v13
+// ✅ v12 → v13: махнат фалшивият превключвател "Активни" (ключът resend_enabled не се чете от
+//    нито един route — не спираше нищо) и твърдо вписаното "разписание". Вместо тях картата
+//    "✉️ Email автоматизации" показва РЕАЛНИЯ статус от последния tick (settings.automations_last_tick):
+//    кога е бил, колко писма са тръгнали, и червено предупреждение при SES sandbox.
+//    Статусът "Email" в "📊 Статус" вече не твърди "✅ Amazon SES" без да е проверено.
+//    automations_last_tick се изважда от payload-а при запис (само се чете).
 // ✅ v11 → v12: "▶ Стартирай ръчно сега" бутонът сочеше към /api/leads/
 //    sequence — вече изтрит от проекта (старата, pre-mega-plan "sequence"
 //    папка). Дори докато съществуваше, този route накрая обработваше само
@@ -179,6 +185,26 @@ function validate(vals: Record<string, string>): string[] {
   return errs
 }
 
+// Ключове, които само се четат тук (пише ги tick-ът) — не ги връщаме в базата.
+function withoutReadOnly(v: Record<string, string>): Record<string, string> {
+  const { automations_last_tick: _t, resend_enabled: _r, ...rest } = v
+  return rest
+}
+
+interface TickInfo { at?: string; processed?: number; sent?: number; errors?: number; firstError?: string | null }
+function parseTick(raw: string | undefined): TickInfo | null {
+  if (!raw) return null
+  try { const t = JSON.parse(raw); return t && typeof t === 'object' ? t : null } catch { return null }
+}
+function ago(iso?: string): string {
+  if (!iso) return '—'
+  const m = Math.round((Date.now() - new Date(iso).getTime()) / 60000)
+  if (isNaN(m)) return '—'
+  if (m < 60) return `преди ${Math.max(m, 0)} мин`
+  if (m < 1440) return `преди ${Math.round(m / 60)} ч`
+  return `преди ${Math.round(m / 1440)} дни`
+}
+
 function useDebounce<T>(value: T, delay: number): T {
   const [d, setD] = useState(value)
   useEffect(() => {
@@ -186,35 +212,6 @@ function useDebounce<T>(value: T, delay: number): T {
     return () => clearTimeout(t)
   }, [value, delay])
   return d
-}
-
-// ─── Интеграции toggle компонент ─────────────────────────────────────────────
-interface IntegrationRowProps {
-  icon: string; name: string; description: string; enabled: boolean; loading: boolean
-  onToggle: () => void; statusLabel?: string; statusColor?: string; href?: string
-}
-
-function IntegrationRow({ icon, name, description, enabled, loading, onToggle, statusLabel, statusColor, href }: IntegrationRowProps) {
-  return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '12px 0', borderBottom: '1px solid #f5f5f5' }}>
-      <div style={{ fontSize: 22, width: 32, textAlign: 'center', flexShrink: 0 }}>{icon}</div>
-      <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-          <span style={{ fontSize: 13, fontWeight: 700, color: '#111' }}>{name}</span>
-          {statusLabel && (
-            <span style={{ fontSize: 10, fontWeight: 700, padding: '2px 7px', borderRadius: 99, background: statusColor ? `${statusColor}18` : '#f0fdf4', color: statusColor || '#166534' }}>{statusLabel}</span>
-          )}
-        </div>
-        <div style={{ fontSize: 11, color: '#9ca3af', marginTop: 1, lineHeight: 1.4 }}>
-          {description}
-          {href && <a href={href} target="_blank" rel="noreferrer" style={{ color: '#2d6a4f', marginLeft: 6, textDecoration: 'none', fontWeight: 600 }}>Dashboard ↗</a>}
-        </div>
-      </div>
-      <button onClick={onToggle} disabled={loading} style={{ width: 44, height: 24, borderRadius: 12, border: 'none', cursor: loading ? 'default' : 'pointer', background: enabled ? '#16a34a' : '#d1d5db', position: 'relative', transition: 'background .2s', flexShrink: 0, opacity: loading ? 0.6 : 1 }}>
-        <span style={{ position: 'absolute', top: 3, width: 18, height: 18, borderRadius: '50%', background: '#fff', transition: 'left .2s', left: enabled ? 23 : 3, boxShadow: '0 1px 3px rgba(0,0,0,.2)' }} />
-      </button>
-    </div>
-  )
 }
 
 // ─── Urgency Bar Preview ──────────────────────────────────────────────────────
@@ -249,10 +246,6 @@ export function SettingsTab({ ordersCount, leadsCount }: Props) {
   const [expanded,   setExpanded]   = useState<Set<string>>(new Set())
   const isFirstLoad = useRef(true)
 
-  // DB ключът остава 'resend_enabled' (виж коментара в хедъра на файла) —
-  // само локалните имена са преименувани, за да не бъркат четящия кода.
-  const [emailAutoEnabled,  setEmailAutoEnabled]  = useState(true)
-  const [togglingEmailAuto, setTogglingEmailAuto] = useState(false)
   // ✅ v12 — за "▶ Стартирай ръчно сега" бутона (виж triggerSequence долу)
   const [triggeringNow, setTriggeringNow] = useState(false)
 
@@ -261,6 +254,10 @@ export function SettingsTab({ ordersCount, leadsCount }: Props) {
     [vals, savedVals],
   )
 
+  const tick = useMemo(() => parseTick(vals.automations_last_tick), [vals.automations_last_tick])
+  const tickStale   = !!tick?.at && Date.now() - new Date(tick.at).getTime() > 3 * 3600000
+  const sandboxHit  = !!tick?.firstError && /sandbox|not verified|identities failed/i.test(tick.firstError)
+
   useEffect(() => {
     fetch('/api/settings')
       .then(r => r.json())
@@ -268,26 +265,11 @@ export function SettingsTab({ ordersCount, leadsCount }: Props) {
         if (d.settings) {
           setVals(d.settings)
           setSavedVals(d.settings)
-          setEmailAutoEnabled(d.settings.resend_enabled !== 'false')
         }
         setLoading(false)
       })
       .catch(() => { toast.error('Грешка при зареждане на настройките'); setLoading(false) })
   }, [])
-
-  const toggleIntegration = async (key: string, current: boolean, setFn: (v: boolean) => void, setBusy: (v: boolean) => void, label: string) => {
-    setBusy(true)
-    const next = !current
-    try {
-      const res = await fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ updates: { [key]: String(next) } }) })
-      if (!res.ok) throw new Error()
-      setFn(next)
-      setVals(p => ({ ...p, [key]: String(next) }))
-      setSavedVals(p => ({ ...p, [key]: String(next) }))
-      toast.success(`${label} е ${next ? 'активиран' : 'деактивиран'}`)
-    } catch { toast.error(`Грешка при промяна на ${label}`) }
-    finally { setBusy(false) }
-  }
 
   const debouncedVals = useDebounce(vals, 2000)
   useEffect(() => {
@@ -296,7 +278,7 @@ export function SettingsTab({ ordersCount, leadsCount }: Props) {
     const errs = validate(debouncedVals)
     if (errs.length > 0) return
     setAutoSaving(true)
-    fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ updates: debouncedVals }) })
+    fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ updates: withoutReadOnly(debouncedVals) }) })
       .then(res => { if (res.ok) { setSavedVals({ ...debouncedVals }); toast.success('Автоматично запазено ✓') } })
       .catch(() => {})
       .finally(() => setAutoSaving(false))
@@ -315,7 +297,7 @@ export function SettingsTab({ ordersCount, leadsCount }: Props) {
     if (errs.length > 0) { errs.forEach(e => toast.error(e)); return }
     setSaving(true)
     try {
-      const res = await fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ updates: vals }) })
+      const res = await fetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ updates: withoutReadOnly(vals) }) })
       if (!res.ok) throw new Error()
       setSavedVals({ ...vals })
       toast.success('Настройките са запазени!')
@@ -639,21 +621,36 @@ export function SettingsTab({ ordersCount, leadsCount }: Props) {
               "пусни веднага". */}
           <div style={{ background: '#fff', border: '1px solid var(--border)', borderRadius: 14, padding: 20 }}>
             <h2 style={{ fontSize: 14, fontWeight: 700, margin: '0 0 4px' }}>✉️ Email автоматизации</h2>
-            <p style={{ fontSize: 11, color: '#9ca3af', margin: '0 0 14px', lineHeight: 1.5 }}>Welcome серия + abandoned cart/order напомняния, през Amazon SES.</p>
+            <p style={{ fontSize: 11, color: '#9ca3af', margin: '0 0 14px', lineHeight: 1.5 }}>Писма по събития (наръчник, количка, пратка, доставена поръчка), през Amazon SES.</p>
 
-            <IntegrationRow icon="✉️" name="Активни" description="Включва/изключва цялата автоматизация — влиза в сила веднага" enabled={emailAutoEnabled} loading={togglingEmailAuto} statusLabel={emailAutoEnabled ? 'Активен' : 'Изключен'} statusColor={emailAutoEnabled ? '#16a34a' : '#6b7280'} href="https://console.aws.amazon.com/ses/"
-              onToggle={() => toggleIntegration('resend_enabled', emailAutoEnabled, setEmailAutoEnabled, setTogglingEmailAuto, 'Email автоматизации')} />
-
-            <div style={{ marginTop: 10, background: '#f8fafc', borderRadius: 8, padding: '8px 10px', fontSize: 11, color: '#6b7280', lineHeight: 1.6 }}>
-              <strong style={{ color: '#374151', display: 'block', marginBottom: 2 }}>Как работи:</strong>
-              При изтегляне на наръчник / изоставена количка / поръчка →
-              записва се в Supabase → на свой ред изпраща писмо през Amazon SES.<br/>
-              <strong style={{ color: '#92400e' }}>⚠️ Env vars:</strong> <code>SES_ACCESS_KEY_ID</code>, <code>SES_SECRET_ACCESS_KEY</code>, <code>SES_REGION</code> в Vercel.
+            <div style={{ marginTop: 6, background: '#f8fafc', borderRadius: 8, padding: '8px 10px', fontSize: 11.5, color: '#374151', lineHeight: 1.7 }}>
+              <strong style={{ display: 'block', marginBottom: 2 }}>Последно пускане (cron, на всеки час):</strong>
+              {tick?.at ? (
+                <>
+                  <span style={{ color: tickStale ? '#b91c1c' : '#166534', fontWeight: 700 }}>{ago(tick.at)}</span>
+                  {' · '}обработени {tick.processed ?? 0} · изпратени {tick.sent ?? 0} · грешки {tick.errors ?? 0}
+                  {tickStale && <div style={{ color: '#b91c1c' }}>⚠️ Над 3 часа без пускане — провери pg_cron задачата.</div>}
+                </>
+              ) : (
+                <span style={{ color: '#6b7280' }}>Няма данни тук — виж таб „Имейл → Автоматизации".</span>
+              )}
             </div>
 
+            {sandboxHit && (
+              <div style={{ marginTop: 8, background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 8, padding: '8px 10px', fontSize: 11.5, color: '#991b1b', lineHeight: 1.6 }}>
+                <strong>🚫 Amazon SES е в sandbox.</strong> Писма се пращат само до потвърдени адреси. AWS → SES (eu-north-1) → Account dashboard → Request production access.
+              </div>
+            )}
+            {!sandboxHit && tick?.firstError && (
+              <div style={{ marginTop: 8, background: '#fffbeb', border: '1px solid #fde68a', borderRadius: 8, padding: '8px 10px', fontSize: 11, color: '#92400e', lineHeight: 1.5, wordBreak: 'break-word' }}>
+                Последна грешка: {tick.firstError}
+              </div>
+            )}
+
             <div style={{ marginTop: 10, background: '#f0fdf4', borderRadius: 9, padding: '10px 12px', fontSize: 12, color: '#166534', lineHeight: 1.6 }}>
-              <strong style={{ display: 'block', marginBottom: 2, color: '#14532d' }}>Разписание (Supabase pg_cron, на всеки час):</strong>
-              📅 Welcome → +2д → +5д → +10д<br/>🛒 Abandoned: след 24ч без обработка
+              <strong style={{ display: 'block', marginBottom: 2, color: '#14532d' }}>Кое е включено и кога тръгва:</strong>
+              Управлява се в „Имейл → Автоматизации" (Активирай / Спри за всеки workflow и забавяне по стъпки).<br/>
+              <strong style={{ color: '#92400e' }}>⚠️ Env vars:</strong> <code>SES_ACCESS_KEY_ID</code>, <code>SES_SECRET_ACCESS_KEY</code>, <code>SES_REGION</code> в Vercel.
             </div>
 
             <button onClick={triggerSequence} disabled={triggeringNow}
@@ -670,7 +667,7 @@ export function SettingsTab({ ordersCount, leadsCount }: Props) {
               { label: 'Абонати',    value: leadsCount,    color: '#0ea5e9' },
               { label: 'Framework',  value: 'Next.js 14' },
               { label: 'База данни', value: 'Supabase' },
-              { label: 'Email',      value: emailAutoEnabled ? '✅ Amazon SES' : '⏸ Изключен', color: emailAutoEnabled ? '#16a34a' : '#9ca3af' },
+              { label: 'Email',      value: sandboxHit ? '🚫 SES sandbox' : tick?.at ? '✉️ Amazon SES' : 'Amazon SES', color: sandboxHit ? '#dc2626' : '#16a34a' },
               { label: 'Hosting',    value: 'Vercel' },
             ].map(row => (
               <div key={row.label} style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 0', borderBottom: '1px solid #f5f5f5', fontSize: 13 }}>

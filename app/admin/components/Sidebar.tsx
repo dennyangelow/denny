@@ -1,5 +1,7 @@
 'use client'
-// app/admin/components/Sidebar.tsx — с добавени 📣 Маркетинг и 📝 Блог табове
+// app/admin/components/Sidebar.tsx — v2
+// ✅ v2: зелен брояч до 👥 Контакти = нови контакти от последното ти отваряне на таба (като при Поръчки).
+// (преди: с добавени 📣 Маркетинг и 📝 Блог табове)
 
 import { NAV_ITEMS, type TabId } from '@/lib/constants'
 
@@ -20,11 +22,12 @@ interface Props {
   tab: TabId
   setTab: (t: TabId) => void
   newOrders: number
+  newLeads?: number
   mobileOpen: boolean
   setMobileOpen: (v: boolean) => void
 }
 
-export function Sidebar({ tab, setTab, newOrders, mobileOpen, setMobileOpen }: Props) {
+export function Sidebar({ tab, setTab, newOrders, newLeads = 0, mobileOpen, setMobileOpen }: Props) {
   const handleLogout = async () => {
     await fetch('/api/admin/auth', { method: 'DELETE' })
     window.location.href = '/admin/login'
@@ -87,6 +90,9 @@ export function Sidebar({ tab, setTab, newOrders, mobileOpen, setMobileOpen }: P
               <span>{item.label}</span>
               {item.id === 'orders' && newOrders > 0 && (
                 <span className="nav-badge">{newOrders}</span>
+              )}
+              {item.id === 'leads' && newLeads > 0 && (
+                <span className="nav-badge nav-badge--green">{newLeads > 99 ? '99+' : newLeads}</span>
               )}
               {/* Маркетинг таб — показва брой активни оферти */}
               {item.id === 'marketing' && (
