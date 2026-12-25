@@ -402,7 +402,29 @@ export function ProductStatsSection({ orders, formatPrice }: Props) {
       })}
 
       {/* ── Комисионна ── */}
-      <CommissionPanel filteredOrders={filteredOrders} formatPrice={formatPrice} />
+      {(() => {
+        const gift = analyzeProducts(filteredOrders.filter(o => o.status !== 'cancelled')
+          .map(o => ({ ...o, order_items: (o.order_items || []).filter((i: any) => (Number(i.total_price) || 0) <= 0) })))
+        return gift.totalLiters > 0 && (
+          <div style={{ padding: '8px 20px', fontSize: 13, color: '#92400e' }}>
+            От горните са безплатни (промоции): {gift.tubes5L} туби 5л, {gift.tubes20L} туби 20л, общо {gift.totalLiters} литра
+            <details style={{ marginTop: 4 }}>
+              <summary style={{ cursor: 'pointer', fontWeight: 700 }}>История на безплатните</summary>
+              <div style={{ maxHeight: 260, overflowY: 'auto' }}>
+                {filteredOrders.filter((o: any) => o.status !== 'cancelled')
+                  .sort((x: any, y: any) => String(y.created_at).localeCompare(String(x.created_at)))
+                  .flatMap((o: any) => (o.order_items || []).filter((i: any) => (Number(i.total_price) || 0) <= 0).map((i: any, n: number) => (
+                    <div key={`${o.id}-${n}`} style={{ padding: '4px 0', borderTop: '1px solid #fde68a' }}>
+                      {new Date(o.created_at).toLocaleDateString('bg-BG', { timeZone: 'Europe/Sofia' })} · {o.order_number} · {o.customer_name}: {i.quantity} × {i.product_name}
+                      {o.status !== 'delivered' && ' (още не е доставена)'}
+                    </div>
+                  )))}
+              </div>
+            </details>
+          </div>
+        )
+      })()}
+      <CommissionPanel filteredOrders={filteredOrders} allOrders={orders} analyze={analyzeProducts} formatPrice={formatPrice} />
     </div>
   )
 }

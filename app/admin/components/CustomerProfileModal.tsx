@@ -167,6 +167,7 @@ export function CustomerProfileModal({ phone, fallbackName, onClose, onOpenOrder
       toast.success('Запазено')
       setProfileDirty(false)
       await load()
+      window.dispatchEvent(new Event('customers:changed'))
     } catch { toast.error('Грешка при запис') }
     finally { setSavingProfile(false) }
   }
@@ -184,6 +185,7 @@ export function CustomerProfileModal({ phone, fallbackName, onClose, onOpenOrder
       setNewNote(''); setCallOutcome(''); setPinOnAdd(false)
       toast.success('Бележката е записана')
       await load()
+      window.dispatchEvent(new Event('customers:changed'))
     } catch { toast.error('Грешка при запис') }
     finally { setSavingNote(false) }
   }

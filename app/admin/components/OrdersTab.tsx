@@ -24,15 +24,20 @@ import { useCurrency } from './CurrencyContext'
 import { OrderModal } from './OrderModal'
 import { toast } from '@/components/ui/Toast'
 import { toBulgarianDateStr } from './rangeUtils'
-import { ProductStatsSection } from './ProductStatsSection'
 import { CustomerProfileModal } from './CustomerProfileModal'
 import { normalizeBgPhone } from './customerUtils'
-import { CallQueueCard } from './CallQueueCard'
+import { CallButtons, OUTCOMES } from './CallButtons'
+import { useCustomers, phoneKey, VIEWS, type ViewKey } from './useCustomers'
 import { DeleteOrdersDialog } from './DeleteOrdersDialog'
+
+import { CallQueueCard } from './CallQueueCard'
+import { ProductStatsSection } from './ProductStatsSection'
+
+const ageDays = (d: string) => Math.floor((Date.now() - +new Date(d)) / 86_400_000)
 
 const PAGE_SIZE = 15
 
-type SortField = 'date' | 'total' | 'name' | 'status'
+type SortField = 'date' | 'total' | 'name' | 'status' | 'spent' | 'count' | 'lastCall'
 type SortDir   = 'asc' | 'desc'
 
 // ─── OFFER DETECTION ──────────────────────────────────────────────────────────
@@ -383,6 +388,24 @@ export function OrdersTab({ orders, onStatusChange, onPaymentChange, initialOrde
   useEffect(() => { if (initialOrder) setSelected(initialOrder) }, [initialOrder])
   useEffect(() => { if (initialCustomerPhone) setCustomerPhone(initialCustomerPhone) }, [initialCustomerPhone])
 
+  // ── Изгледи по клиент: по един ред (последната поръчка) на човек ──
+  const [view, setView] = useState<ViewKey>('all')
+  const { customers, failed: crmFailed } = useCustomers(orders)
+  const byCustomer = view !== 'all'
+  const pickView = (v: ViewKey) => { setView(v); setSort(VIEWS[v].sort); setSortDir('desc'); setPage(1); setChecked(new Set()) }
+  const customerLine = (phone: string) => {
+    const c = customers.get(phoneKey(phone))
+    if (!c) return null
+    const days = c.lastCall ? Math.floor((Date.now() - c.lastCall) / 86_400_000) : null
+    return (
+      <div style={{ fontSize: 11, color: '#2d6a4f', marginTop: 2 }}>
+        Поръчки: {c.orders}, доставени за {formatPrice(c.spent)}.
+        {days !== null && ` Звъннат ${days ? `преди ${days} дни` : 'днес'} (${OUTCOMES[c.outcome] || ''}).`}
+        {c.next && ` Следващо: ${c.next.split('-').reverse().join('.')}`}
+      </div>
+    )
+  }
+
   const handleSort = (field: SortField) => {
     if (sort === field) setSortDir(d => d === 'asc' ? 'desc' : 'asc')
     else { setSort(field); setSortDir('desc') }
@@ -481,8 +504,23 @@ export function OrdersTab({ orders, onStatusChange, onPaymentChange, initialOrde
         o.customer_phone?.includes(q) ||
         o.customer_city?.toLowerCase().includes(q)
       )
+    if (view !== 'all') {
+      const latest = new Map<string, (typeof result)[number]>()
+      for (const o of result) {
+        const k = phoneKey(o.customer_phone)
+        const c = customers.get(k)
+        if (!c || o.status === 'cancelled' || !VIEWS[view].test(c)) continue
+        const prev = latest.get(k)
+        if (!prev || +new Date(o.created_at) > +new Date(prev.created_at)) latest.set(k, o)
+      }
+      result = Array.from(latest.values())
+    }
     result = [...result].sort((a, b) => {
       let diff = 0
+      const ca = customers.get(phoneKey(a.customer_phone)), cb = customers.get(phoneKey(b.customer_phone))
+      if (sort === 'spent')    diff = (ca?.spent || 0) - (cb?.spent || 0)
+      if (sort === 'count')    diff = (ca?.orders || 0) - (cb?.orders || 0)
+      if (sort === 'lastCall') diff = (ca?.lastCall || 0) - (cb?.lastCall || 0)
       if (sort === 'date')   diff = new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
       if (sort === 'total')  diff = Number(a.total) - Number(b.total)
       if (sort === 'name')   diff = a.customer_name.localeCompare(b.customer_name, 'bg')
@@ -490,8 +528,10 @@ export function OrdersTab({ orders, onStatusChange, onPaymentChange, initialOrde
       return sortDir === 'asc' ? diff : -diff
     })
     return result
-  }, [orders, filter, offerFilter, discordFilter, sourceFilter, search, sort, sortDir, activeDateRange])
+  }, [orders, filter, offerFilter, discordFilter, sourceFilter, search, sort, sortDir, activeDateRange, view, customers])
 
+  const hasOffers = filtered.some(o => getOfferTypes(o).length > 0)
+  const hasSource = filtered.some(o => !!orderSource(o))
   const totalPages   = Math.ceil(filtered.length / PAGE_SIZE)
   const paginated    = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
   const totalRevenue = filtered.filter(o => o.status !== 'cancelled').reduce((s, o) => s + Number(o.total), 0)
@@ -599,7 +639,7 @@ export function OrdersTab({ orders, onStatusChange, onPaymentChange, initialOrde
     toast.success(`Изтеглени ${filtered.length} поръчки`)
   }
 
-  const rowPad = density === 'compact' ? '7px 14px' : '11px 14px'
+  const rowPad = density === 'compact' ? '2px 14px' : '12px 14px'
 
   return (
     <div style={{ padding: isMobile ? '16px' : '24px 28px' }}>
@@ -679,6 +719,9 @@ export function OrdersTab({ orders, onStatusChange, onPaymentChange, initialOrde
         </div>
       )}
 
+      <details style={{ marginBottom: 12 }}>
+        <summary style={{ cursor: 'pointer', fontSize: 13, fontWeight: 700, color: '#6b7280', marginBottom: 8 }}>Статистики за продукти и оферти</summary>
+        <ProductStatsSection orders={orders} formatPrice={formatPrice} />
       {/* ── Offer performance cards ── */}
       {offerStats.total > 0 && (
         <div style={{ display: 'flex', gap: 10, marginBottom: 20, flexWrap: 'wrap' }}>
@@ -709,11 +752,9 @@ export function OrdersTab({ orders, onStatusChange, onPaymentChange, initialOrde
         </div>
       )}
 
-      {/* ── "За звънене днес" опашка от напомняния (общ компонент, показва всички) ── */}
-      <CallQueueCard onOpenCustomer={(phone) => setCustomerPhone(phone)} maxVisible={undefined} />
+      </details>
 
-      {/* ── Product / volume stats — с date picker ── */}
-      <ProductStatsSection orders={orders} formatPrice={formatPrice} />
+      <CallQueueCard onOpenCustomer={(phone) => setCustomerPhone(phone)} maxVisible={3} />
 
       {/* ── Header ── */}
       <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: 16, gap: 12, flexWrap: 'wrap' as const }}>
@@ -842,6 +883,19 @@ export function OrdersTab({ orders, onStatusChange, onPaymentChange, initialOrde
         )}
       </div>
 
+      <div style={{ display: 'flex', gap: 5, marginBottom: 8, flexWrap: 'wrap' as const, alignItems: 'center' }}>
+        <span style={{ fontSize: 11, fontWeight: 700, color: '#6b7280' }}>👤 Клиенти:</span>
+        {(Object.keys(VIEWS) as ViewKey[]).map(k => (
+          <button key={k} onClick={() => pickView(k)} aria-pressed={view === k}
+            style={{ padding: '5px 12px', borderRadius: 99, border: '1px solid var(--border)', cursor: 'pointer', fontSize: 12, fontWeight: 700,
+              background: view === k ? '#2d6a4f' : '#fff', color: view === k ? '#fff' : '#374151' }}>
+            {VIEWS[k].label}
+          </button>
+        ))}
+        {byCustomer && <span style={{ fontSize: 12, color: '#6b7280' }}>Клиенти в списъка: {filtered.length} (по един ред, с последната поръчка)</span>}
+        {crmFailed && <span style={{ fontSize: 12, color: '#991b1b' }}>Данните за обажданията не се заредиха. Презареди страницата.</span>}
+      </div>
+
       {/* ── Status filter tabs ── */}
       <div style={{ display: 'flex', gap: 5, marginBottom: 8, flexWrap: 'wrap' as const, overflowX: isMobile ? 'auto' : 'visible' }}>
         {ORDER_STATUSES.map(s => {
@@ -967,10 +1021,16 @@ export function OrdersTab({ orders, onStatusChange, onPaymentChange, initialOrde
           </div>
         )}
         {paginated.map(o => (
-          <OrderCard key={o.id} o={o as any} onOpen={() => setSelected(o)}
-            onOpenCustomer={() => setCustomerPhone(o.customer_phone)}
-            orderCount={getOrderCount(o.customer_phone)}
-            formatPrice={formatPrice} />
+          <div key={o.id}>
+            <OrderCard o={o as any} onOpen={() => setSelected(o)}
+              onOpenCustomer={() => setCustomerPhone(o.customer_phone)}
+              orderCount={getOrderCount(o.customer_phone)}
+              formatPrice={formatPrice} />
+            {byCustomer && <div style={{ padding: '4px 4px 12px' }}>
+              {customerLine(o.customer_phone)}
+              <CallButtons phone={o.customer_phone} name={o.customer_name} city={o.customer_city} />
+            </div>}
+          </div>
         ))}
       </div>
 
@@ -987,8 +1047,8 @@ export function OrdersTab({ orders, onStatusChange, onPaymentChange, initialOrde
                 <SortTh label="Клиент" field="name"   sort={sort} dir={sortDir} onSort={handleSort} />
                 <th style={{ padding: '11px 14px', textAlign: 'left' as const, fontSize: 11, fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase' as const, letterSpacing: '.05em', borderBottom: '1px solid var(--border)', background: '#f9fafb', whiteSpace: 'nowrap' as const }}>Куриер</th>
                 <SortTh label="Статус" field="status" sort={sort} dir={sortDir} onSort={handleSort} />
-                <th style={{ padding: '11px 14px', textAlign: 'left' as const, fontSize: 11, fontWeight: 700, color: '#7c3aed', textTransform: 'uppercase' as const, letterSpacing: '.05em', borderBottom: '1px solid var(--border)', background: '#f9fafb', whiteSpace: 'nowrap' as const }}>📣 Оферта</th>
-                <th style={{ padding: '11px 14px', textAlign: 'left' as const, fontSize: 11, fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase' as const, letterSpacing: '.05em', borderBottom: '1px solid var(--border)', background: '#f9fafb', whiteSpace: 'nowrap' as const }}>🧭 Източник</th>
+{hasOffers && <th style={{ padding: '11px 14px', textAlign: 'left' as const, fontSize: 11, fontWeight: 700, color: '#7c3aed', textTransform: 'uppercase' as const, letterSpacing: '.05em', borderBottom: '1px solid var(--border)', background: '#f9fafb', whiteSpace: 'nowrap' as const }}>📣 Оферта</th>}
+{hasSource && <th style={{ padding: '11px 14px', textAlign: 'left' as const, fontSize: 11, fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase' as const, letterSpacing: '.05em', borderBottom: '1px solid var(--border)', background: '#f9fafb', whiteSpace: 'nowrap' as const }}>🧭 Източник</th>}
                 <th style={{ padding: '11px 14px', textAlign: 'center' as const, fontSize: 11, fontWeight: 700, color: '#5865F2', textTransform: 'uppercase' as const, letterSpacing: '.05em', borderBottom: '1px solid var(--border)', background: '#f9fafb', whiteSpace: 'nowrap' as const }}>Discord</th>
                 <SortTh label="Сума"   field="total"  sort={sort} dir={sortDir} onSort={handleSort} />
                 <SortTh label="Дата"   field="date"   sort={sort} dir={sortDir} onSort={handleSort} />
@@ -1008,13 +1068,14 @@ export function OrdersTab({ orders, onStatusChange, onPaymentChange, initialOrde
                 const discordSent = (o as any).discord_sent ?? true // стари поръчки = true (вече изпратени)
                 return (
                   <tr key={o.id} className="order-tr"
-                    style={{ background: checked.has(o.id) ? '#f0fdf4' : hasPP ? '#fffbfb' : '' }}>
+                    style={{ background: checked.has(o.id) ? '#f0fdf4' : o.status === 'new' && ageDays(o.created_at) > 2 ? '#fef2f2' : hasPP ? '#fffbfb' : '' }}>
                     <td style={{ padding: rowPad, borderBottom: '1px solid #f5f5f5' }} onClick={e => e.stopPropagation()}>
                       <input type="checkbox" checked={checked.has(o.id)} onChange={() => toggleCheck(o.id)} style={{ cursor: 'pointer' }} />
                     </td>
                     <td style={{ padding: rowPad, borderBottom: '1px solid #f5f5f5' }} onClick={() => setSelected(o)}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
                         <span style={{ fontFamily: 'monospace', fontSize: 12, color: 'var(--muted)' }}>{o.order_number}</span>
+                        {o.status === 'new' && ageDays(o.created_at) > 2 && <span style={{ fontSize: 11, fontWeight: 700, color: '#b91c1c' }}>чака {ageDays(o.created_at)} дни</span>}
                         {hasPP && offerType !== 'post_purchase' && (
                           <span title="Има добавен post-purchase upsell" style={{ fontSize: 12 }}>⚡</span>
                         )}
@@ -1033,7 +1094,11 @@ export function OrdersTab({ orders, onStatusChange, onPaymentChange, initialOrde
                           </span>
                         )}
                       </div>
-                      <div style={{ fontSize: 11, color: 'var(--muted)' }} onClick={() => setSelected(o)}>{o.customer_phone}</div>
+                      {density === 'comfortable' && <div style={{ fontSize: 11, color: 'var(--muted)' }} onClick={() => setSelected(o)}>{o.customer_phone}</div>}
+                      {byCustomer && <>
+                        {customerLine(o.customer_phone)}
+                        <div style={{ display: 'flex', marginTop: 4 }}><CallButtons phone={o.customer_phone} name={o.customer_name} city={o.customer_city} /></div>
+                      </>}
                     </td>
                     <td style={{ padding: rowPad, borderBottom: '1px solid #f5f5f5', fontSize: 12, color: '#6b7280' }} onClick={() => setSelected(o)}>
                       {o.courier ? COURIER_LABELS[o.courier]?.label : 'Еконт'}
@@ -1042,7 +1107,7 @@ export function OrdersTab({ orders, onStatusChange, onPaymentChange, initialOrde
                       <InlineStatusSelect order={o} onStatusChange={onStatusChange} />
                     </td>
                     {/* Offer badge — показваме ВСИЧКИ оферти */}
-                    <td style={{ padding: rowPad, borderBottom: '1px solid #f5f5f5' }} onClick={() => setSelected(o)}>
+                    {hasOffers && <td style={{ padding: rowPad, borderBottom: '1px solid #f5f5f5' }} onClick={() => setSelected(o)}>
                       {offerTypes.length > 0 ? (
                         <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' as const }}>
                           {offerTypes.map(ot => {
@@ -1057,11 +1122,11 @@ export function OrdersTab({ orders, onStatusChange, onPaymentChange, initialOrde
                       ) : (
                         <span style={{ fontSize: 11, color: '#d1d5db' }}>—</span>
                       )}
-                    </td>
+                    </td>}
                     {/* Източник */}
-                    <td style={{ padding: rowPad, borderBottom: '1px solid #f5f5f5' }} onClick={() => setSelected(o)}>
+                    {hasSource && <td style={{ padding: rowPad, borderBottom: '1px solid #f5f5f5' }} onClick={() => setSelected(o)}>
                       <SourceBadge o={o} />
-                    </td>
+                    </td>}
                     {/* Discord column */}
                     <td style={{ padding: rowPad, borderBottom: '1px solid #f5f5f5', textAlign: 'center' as const }} onClick={() => setSelected(o)}>
                       <span

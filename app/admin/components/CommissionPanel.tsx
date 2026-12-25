@@ -126,11 +126,136 @@ function RatesEditor({ formatPrice }: { formatPrice: (n: number) => string }) {
 }
 
 interface Props {
+  allOrders: any[]
+  analyze: (o: any[]) => any
   filteredOrders: Order[]
   formatPrice: (n: number) => string
 }
 
-export function CommissionPanel({ filteredOrders, formatPrice }: Props) {
+// ─── Договор №119: твърда комисионна за всяка ПЛАТЕНА туба; подаръкът носи 0 ───
+const MAX_PER_TUBE: Record<string, number> = {   // пълна комисионна за туба по договора
+  'terra-20': 71.8, 'nitro-20': 71.6, 'amino-20': 71.4, 'terra-5': 10.3, 'nitro-5': 10.35, 'amino-5': 10.4,
+}
+
+const isFree = (i: { total_price?: number | string }) => (Number(i.total_price) || 0) <= 0
+
+function tubeKey(productName?: string): string | null {
+  const full = (productName || '').replace(/^\[[^\]]*\]\s*/, '')
+  if (!/atlas\s*terra|атлас\s*терра/i.test(full)) return null
+  const title = full.split(/[—–]/)[0]
+  const kind = /amino|амино/i.test(title) ? 'amino' : /nitro|нитро/i.test(title) ? 'nitro' : 'terra'
+  const size = /20\s*(л|l)/i.test(full) ? 20 : /(^|[^\d.,])5\s*(л|l)/i.test(full) ? 5 : 0
+  return size ? `${kind}-${size}` : null
+}
+
+/** null → артикулът не е разпознат като продукт от договора */
+function commissionOf(item: { product_name?: string; quantity?: number | string; total_price?: number | string }): number | null {
+  const perTube = MAX_PER_TUBE[tubeKey(item.product_name) ?? '']
+  if (!perTube) return null
+  return isFree(item) ? 0 : perTube * (Number(item.quantity) || 1)
+}
+
+// ─── Колко се е събрало от последното изчистване (само собствени продукти) ───
+const bgDate = (d: string | Date) => new Date(d).toLocaleDateString('en-CA', { timeZone: 'Europe/Sofia' })
+const cleanName = (n?: string) => (n || '').replace(/^\[(POST-PURCHASE|UPSELL|CROSS)\]\s*/i, '').trim()
+const dmy = (d: string) => d.slice(0, 10).split('-').reverse().join('.')
+
+function Settlement({ allOrders, analyze, rateMap, lastCleared, onSave, formatPrice }: {
+  onSave: (date: string) => Promise<boolean>
+  allOrders: any[]; analyze: (o: any[]) => any; rateMap: Record<string, number>
+  lastCleared: string; formatPrice: (n: number) => string
+}) {
+  const [open, setOpen] = useState(false)
+  const [manual, setManual] = useState('')
+  const [state, setState] = useState('')
+  const save = async () => {
+    setState('Записва се…')
+    const ok = await onSave(manual)
+    if (ok) setManual('')
+    setState(ok ? 'Датата е запомнена.' : 'Не се записа. Трябва поне едно отбелязано плащане от Atlas Terra.')
+  }
+  const since = manual || lastCleared
+
+  const own = allOrders
+    .filter(o => o.status === 'delivered' && since && bgDate(o.delivered_at || o.created_at) > since)
+    .map(o => ({ ...o, order_items: (o.order_items || []).filter((i: OrderItem) => /atlas\s*terra/i.test(i.product_name || '')) }))
+    .filter(o => o.order_items.length > 0)
+  const stats = analyze(own)
+  const due = own.flatMap(o => o.order_items).reduce((sum: number, i: OrderItem) => sum + (commissionOf(i) ?? 0), 0)
+
+
+  return (
+    <div style={{ marginBottom: 12 }}>
+      {(
+        <div style={{ marginTop: 8, border: '1px solid #bbf7d0', background: '#f0fdf4', borderRadius: 10, padding: 12, fontSize: 13 }}>
+          <label style={{ fontWeight: 600 }}>
+            Сметките са изчистени до{' '}
+            <input type="date" value={since} onChange={e => { setManual(e.target.value); setState('') }} />
+          </label>
+          {manual && manual !== lastCleared && (
+            <button onClick={save} style={{ marginLeft: 8, padding: '5px 12px', borderRadius: 8, border: 'none', background: '#16a34a', color: '#fff', fontWeight: 700, cursor: 'pointer' }}>Запомни датата</button>
+          )}
+          {state && <span style={{ marginLeft: 8, fontSize: 12 }}>{state}</span>}
+          {since && (() => {
+            const count = (free: boolean) => analyze(own.map(o => ({ ...o, order_items: o.order_items.filter((i: OrderItem) => isFree(i) === free) })))
+            const paid = count(false), gift = count(true)
+            return <div style={{ marginBottom: 6 }}>
+              <div>Платени: {paid.tubes5L} туби 5л, {paid.tubes20L} туби 20л ({paid.totalLiters} л)</div>
+              <div style={{ color: '#92400e' }}>Безплатни: {gift.tubes5L} туби 5л, {gift.tubes20L} туби 20л ({gift.totalLiters} л)</div>
+            </div>
+          })()}
+          {(() => {
+            // още недоставени: влизат в сметката, щом станат „Доставена“
+            const waiting = allOrders
+              .filter(o => o.status !== 'delivered' && o.status !== 'cancelled')
+              .map(o => ({ ...o, order_items: (o.order_items || []).filter((i: OrderItem) => tubeKey(i.product_name)) }))
+              .filter(o => o.order_items.length > 0)
+            if (!waiting.length) return null
+            const w = analyze(waiting)
+            return <div style={{ marginTop: 8, color: '#92400e' }}>Още недоставени: {waiting.length} поръчки ({w.tubes5L} туби 5л, {w.tubes20L} туби 20л). Не са в сметката.</div>
+          })()}
+          {!since ? (
+            <div style={{ marginTop: 8 }}>Още няма отбелязано изчистване. Избери дата, за да видиш сметката.</div>
+          ) : (
+            <>
+              <div style={{ margin: '8px 0', fontSize: 15, fontWeight: 800 }}>
+                След {dmy(since)}: {stats.tubes5L} туби 5л, {stats.tubes20L} туби 20л, общо {stats.totalLiters} литра
+              </div>
+              {own.length === 0
+                ? <div style={{ marginTop: 8 }}>Няма доставени поръчки след тази дата.</div>
+                : <button onClick={() => setOpen(v => !v)} aria-expanded={open}
+                    style={{ margin: '10px 0 6px', padding: '7px 14px', borderRadius: 8, border: '1px solid #16a34a', background: '#fff', color: '#166534', fontWeight: 700, fontSize: 13, cursor: 'pointer', fontFamily: 'inherit' }}>
+                    {open ? 'Скрий разбивката ▲' : 'Разбивка по продукти ▼'}
+                  </button>}
+              {open && Object.entries(own.flatMap(o => o.order_items).reduce((m: Record<string, { qty: number; sum: number }>, i: OrderItem) => {
+                const n = cleanName(i.product_name) + (isFree(i) ? ' — безплатни' : '')
+                m[n] = m[n] || { qty: 0, sum: 0 }
+                m[n].qty += Number(i.quantity) || 1
+                m[n].sum += Number(i.total_price) || 0
+                return m
+              }, {} as Record<string, { qty: number; sum: number }>)).map(([name, v]: [string, any]) => (
+                <div key={name} style={{ padding: '6px 0', borderTop: '1px solid #bbf7d0' }}>
+                  <div>{name}: {v.qty} бр</div>
+                  {(() => {
+                    const c = commissionOf({ product_name: name, quantity: v.qty, total_price: v.sum })
+                    if (isFree({ total_price: v.sum })) return <div style={{ color: '#92400e' }}>Подарък от промоция, без комисионна</div>
+                    return c === null
+                      ? <div style={{ color: '#b91c1c', fontWeight: 700 }}>Не е разпознат по договора, смята се като 0</div>
+                      : <div>{v.qty} платени × {formatPrice(c / v.qty)} = <strong>{formatPrice(c)}</strong></div>
+                  })()}
+                </div>
+              ))}
+              <div style={{ marginTop: 8, fontWeight: 700 }}>За плащане: {formatPrice(due)}</div>
+              <div style={{ marginTop: 2, fontSize: 11, color: '#6b7280' }}>Само доставени поръчки с Atlas Terra, по датата на доставка, по туба от договор №119, без подаръците.</div>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+export function CommissionPanel({ filteredOrders, allOrders, analyze, formatPrice }: Props) {
   // matchKey ("{product.name} — {variant.label}") → commission_rate
   const [rateMap, setRateMap] = useState<Record<string, number>>({})
   const [entries, setEntries] = useState<EarningsEntry[]>([])
@@ -145,6 +270,7 @@ export function CommissionPanel({ filteredOrders, formatPrice }: Props) {
   const [fDate, setFDate]       = useState(new Date().toISOString().slice(0, 10))
   const [fNote, setFNote]       = useState('')
   const [saving, setSaving]     = useState(false)
+  const [fEnd, setFEnd]         = useState('')
 
   useEffect(() => {
     Promise.all([
@@ -171,14 +297,9 @@ export function CommissionPanel({ filteredOrders, formatPrice }: Props) {
     filteredOrders
       .filter(o => o.status === 'delivered')
       .flatMap(o => o.order_items || [])
-      .forEach(item => {
-        const price = Number(item.total_price) || 0
-        const name  = (item.product_name || '').replace(/^\[(POST-PURCHASE|UPSELL|CROSS)\]\s*/i, '').trim()
-        const rate  = rateMap[name] ?? 0
-        total += price * (rate / 100)
-      })
+      .forEach(item => { total += commissionOf(item) ?? 0 })
     return total
-  }, [filteredOrders, rateMap])
+  }, [filteredOrders])
 
   const atlasEntries = entries.filter(e => e.source === 'atlas_terra')
   const affiliateEntries = entries.filter(e => e.source === 'affiliate')
@@ -195,12 +316,13 @@ export function CommissionPanel({ filteredOrders, formatPrice }: Props) {
         body: JSON.stringify({
           source: fSource, payer: fPayer || null, amount: Number(fAmount),
           paid_date: fDate, note: fNote || null,
+          period_end: fSource === 'atlas_terra' ? fEnd || null : null,
         }),
       })
       if (res.ok) {
         const { entry } = await res.json()
         setEntries(prev => [entry, ...prev])
-        setFAmount(''); setFPayer(''); setFNote(''); setShowForm(false)
+        setFAmount(''); setFPayer(''); setFNote(''); setFEnd(''); setShowForm(false)
       }
     } finally {
       setSaving(false)
@@ -220,16 +342,7 @@ export function CommissionPanel({ filteredOrders, formatPrice }: Props) {
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10, flexWrap: 'wrap' as const, gap: 8 }}>
         <span style={{ fontSize: 12, fontWeight: 700, color: '#374151' }}>💰 Комисионна</span>
         <div style={{ display: 'flex', gap: 6 }}>
-          <button
-            onClick={() => setShowRates(v => !v)}
-            style={{
-              padding: '5px 12px', borderRadius: 7, border: '1px solid #d1d5db',
-              background: showRates ? '#f3f4f6' : '#fff', color: '#374151',
-              fontSize: 11, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit',
-            }}
-          >
-            ⚙️ % по продукти
-          </button>
+          
           <button
             onClick={() => setShowForm(v => !v)}
             style={{
@@ -250,12 +363,26 @@ export function CommissionPanel({ filteredOrders, formatPrice }: Props) {
         </div>
       )}
 
+      {!loading && <Settlement onSave={async date => {
+        const last = atlasEntries[0]
+        if (!last || !date) return false
+        const res = await fetch('/api/earnings', {
+          method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id: last.id, period_end: date }),
+        }).catch(() => null)
+        if (!res?.ok) return false
+        // по-късни дати от по-стари плащания биха надделели, затова показваме само новата
+        setEntries(prev => prev.map(e => e.id === last.id ? { ...e, period_end: date } : e.source === 'atlas_terra' && (e.period_end || '') > date ? { ...e, period_end: undefined } : e))
+        return true
+      }} allOrders={allOrders} analyze={analyze} rateMap={rateMap} formatPrice={formatPrice}
+        lastCleared={atlasEntries.map(e => (e.period_end || '').slice(0, 10)).sort().pop() || ''} />}
+
       {/* ── Summary cards ── */}
       <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' as const, marginBottom: showForm ? 12 : 0 }}>
         <div style={{ flex: '1 1 160px', background: '#fafafa', border: '1px solid #e5e7eb', borderRadius: 10, padding: '10px 12px' }}>
-          <div style={{ fontSize: 10, color: '#9ca3af', fontWeight: 600, marginBottom: 2 }}>ПРОГНОЗНА (тоз период)</div>
+          <div style={{ fontSize: 10, color: '#9ca3af', fontWeight: 600, marginBottom: 2 }}>ИЗЧИСЛЕНА (периода горе)</div>
           <div style={{ fontSize: 17, fontWeight: 800, color: '#374151' }}>{formatPrice(estimate)}</div>
-          <div style={{ fontSize: 9, color: '#9ca3af', marginTop: 2 }}>по текущи % — не хваща еднократни оферти</div>
+          <div style={{ fontSize: 9, color: '#9ca3af', marginTop: 2 }}>доставени, по туба от договор №119, без подаръците</div>
         </div>
         <div style={{ flex: '1 1 160px', background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: 10, padding: '10px 12px' }}>
           <div style={{ fontSize: 10, color: '#16a34a', fontWeight: 600, marginBottom: 2 }}>ПОЛУЧЕНО · ATLAS TERRA</div>
@@ -295,6 +422,13 @@ export function CommissionPanel({ filteredOrders, formatPrice }: Props) {
             <input type="date" value={fDate} onChange={e => setFDate(e.target.value)}
               style={{ padding: '6px 8px', borderRadius: 7, border: '1px solid #d1d5db', fontFamily: 'inherit', fontSize: 12 }} />
           </label>
+          {fSource === 'atlas_terra' && (
+            <label style={{ fontSize: 11, fontWeight: 600, color: '#374151' }}>
+              Изчиства сметките до<br />
+              <input type="date" value={fEnd} onChange={e => setFEnd(e.target.value)}
+                style={{ padding: '6px 8px', borderRadius: 7, border: '1px solid #d1d5db', fontFamily: 'inherit', fontSize: 12 }} />
+            </label>
+          )}
           <label style={{ fontSize: 11, fontWeight: 600, color: '#374151', flex: '1 1 160px' }}>
             Бележка<br />
             <input value={fNote} onChange={e => setFNote(e.target.value)} placeholder="напр. февруари + офертата 20%"
@@ -327,6 +461,7 @@ export function CommissionPanel({ filteredOrders, formatPrice }: Props) {
                   {e.source === 'atlas_terra' ? 'ATLAS' : 'АФИЛИЕЙТ'}
                 </span>
                 <span style={{ color: '#9ca3af' }}>{e.paid_date}</span>
+                {e.period_end && <span style={{ color: '#16a34a' }}>· изчистено до {dmy(e.period_end)}</span>}
                 {e.payer && <span style={{ color: '#6b7280' }}>· {e.payer}</span>}
                 <span style={{ fontWeight: 700, marginLeft: 'auto' }}>{formatPrice(Number(e.amount))}</span>
                 {e.note && <span style={{ color: '#9ca3af', fontSize: 11 }}>({e.note})</span>}

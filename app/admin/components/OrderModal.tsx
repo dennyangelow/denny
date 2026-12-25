@@ -9,6 +9,7 @@
 // ✅ Статус таб: подобрен с описания и бързи бутони
 // ✅ getOfferTypes импортиран от OrdersTab (single source of truth)
 
+import { CallButtons } from './CallButtons'
 import { useState, useEffect, useRef } from 'react'
 import type { Order } from '@/lib/supabase'
 import { STATUS_LABELS, PAYMENT_LABELS, PAYMENT_STATUS_LABELS, COURIER_LABELS } from '@/lib/constants'
@@ -324,7 +325,7 @@ export function OrderModal({ order, onClose, onStatusChange, onPaymentChange, on
                   <button className="act" onClick={() => onOpenCustomer(order.customer_phone)} style={{ background: '#faf5ff', color: '#7c3aed', borderColor: '#ede9fe' }} title="Клиентски профил">👤 Клиент</button>
                 )}
                 <button className="act" onClick={handlePrint} style={{ background: '#f9fafb', color: '#374151', borderColor: '#e5e7eb' }}>🖨</button>
-                <button className="act" onClick={() => { window.location.href = `tel:${order.customer_phone}` }} style={{ background: '#f0fdf4', color: '#16a34a', borderColor: '#bbf7d0' }}>📞</button>
+                <CallButtons phone={order.customer_phone} name={order.customer_name} email={order.customer_email} city={order.customer_city} />
                 <button className="act" onClick={copyAddress} style={{ background: '#f0f9ff', color: '#0ea5e9', borderColor: '#bae6fd' }}>📋 Адрес</button>
                 {onDelete && (
                   <button className="act" onClick={() => onDelete(order)} title="Изтрий завинаги" style={{ background: '#fef2f2', color: '#dc2626', borderColor: '#fecaca' }}>🗑</button>
@@ -335,7 +336,6 @@ export function OrderModal({ order, onClose, onStatusChange, onPaymentChange, on
             {/* Tabs */}
             <div style={{ display: 'flex', gap: 0, marginBottom: -1 }}>
               <button className={`m-tab${activeTab === 'details' ? ' active' : ''}`} onClick={() => setActiveTab('details')}>📋 Детайли</button>
-              <button className={`m-tab${activeTab === 'status'  ? ' active' : ''}`} onClick={() => setActiveTab('status')}>🔄 Статус</button>
               <button className={`m-tab${activeTab === 'offer'   ? ' active' : ''}`} onClick={() => setActiveTab('offer')} style={{ position: 'relative' }}>
                 📣 Оферта
                 {hasOffer && (
@@ -354,12 +354,6 @@ export function OrderModal({ order, onClose, onStatusChange, onPaymentChange, on
             ══════════════════════════════════════════════════════════ */}
             {activeTab === 'details' && (
               <>
-                {/* Timeline */}
-                <div style={{ marginBottom: 18 }}>
-                  <div style={{ fontSize: 10, fontWeight: 700, color: '#9ca3af', textTransform: 'uppercase', letterSpacing: '.05em', marginBottom: 10 }}>Статус на пратката</div>
-                  <StatusTimeline currentStatus={order.status} />
-                </div>
-
                 {/* Tracking + Статус плащане — в 1 ред */}
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 12, marginBottom: 18 }}>
                   <div>
@@ -376,6 +370,22 @@ export function OrderModal({ order, onClose, onStatusChange, onPaymentChange, on
                         style={{ background: '#1b4332', color: '#fff', border: 'none', borderRadius: 8, padding: '8px 14px', cursor: 'pointer', fontFamily: 'inherit', fontWeight: 700, fontSize: 13, opacity: savingTracking ? .6 : 1, whiteSpace: 'nowrap' }}>
                         {savingTracking ? '⏳' : '💾 Запази'}
                       </button>
+                    </div>
+                  </div>
+                  <div>
+                    <div style={{ fontSize: 10, fontWeight: 700, color: '#9ca3af', textTransform: 'uppercase', letterSpacing: '.04em', marginBottom: 7 }}>Статус на поръчката</div>
+                    <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+                      {Object.entries(STATUS_LABELS).map(([key, cfg]) => (
+                        <button key={key} disabled={savingStatus || order.status === key} onClick={() => handleStatus(key)}
+                          style={{
+                            padding: '6px 11px', borderRadius: 99, fontSize: 11, fontWeight: 700, fontFamily: 'inherit',
+                            cursor: order.status === key ? 'default' : 'pointer', color: cfg.color,
+                            border: `1.5px solid ${order.status === key ? cfg.color : cfg.color + '44'}`,
+                            background: order.status === key ? cfg.bg : '#fff',
+                          }}>
+                          {cfg.label}{order.status === key ? ' ✓' : ''}
+                        </button>
+                      ))}
                     </div>
                   </div>
                   {/* Статус плащане */}
@@ -570,64 +580,6 @@ export function OrderModal({ order, onClose, onStatusChange, onPaymentChange, on
                   </div>
                 )}
               </>
-            )}
-
-            {/* ══════════════════════════════════════════════════════════
-                ── СТАТУС ТАБ ──
-            ══════════════════════════════════════════════════════════ */}
-            {activeTab === 'status' && (
-              <div>
-                {/* Текущ статус hero */}
-                <div style={{ background: `${s.bg}`, border: `1.5px solid ${s.color}44`, borderRadius: 14, padding: '16px 18px', marginBottom: 18, display: 'flex', alignItems: 'center', gap: 14 }}>
-                  <span style={{ fontSize: 32 }}>{STATUS_ICONS[order.status] || '📋'}</span>
-                  <div>
-                    <div style={{ fontSize: 11, fontWeight: 700, color: s.color, textTransform: 'uppercase', letterSpacing: '.06em', marginBottom: 2 }}>Текущ статус</div>
-                    <div style={{ fontSize: 18, fontWeight: 900, color: s.color }}>{s.label}</div>
-                    <div style={{ fontSize: 12, color: '#6b7280', marginTop: 2 }}>{STATUS_DESC[order.status] || ''}</div>
-                  </div>
-                </div>
-
-                {/* Статус бутони */}
-                <div style={{ fontSize: 10, fontWeight: 700, color: '#9ca3af', textTransform: 'uppercase', letterSpacing: '.04em', marginBottom: 10 }}>Смени на:</div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
-                  {Object.entries(STATUS_LABELS).map(([key, cfg]) => {
-                    const isActive = order.status === key
-                    return (
-                      <button key={key}
-                        disabled={savingStatus || isActive}
-                        onClick={() => handleStatus(key)}
-                        className="sbtn"
-                        style={{
-                          borderColor: isActive ? cfg.color : '#e5e7eb',
-                          background: isActive ? cfg.bg : '#fff',
-                          color: isActive ? cfg.color : '#374151',
-                          opacity: savingStatus ? .6 : 1,
-                          gap: 12,
-                          padding: '11px 14px',
-                        }}>
-                        <span style={{ fontSize: 18, flexShrink: 0 }}>{STATUS_ICONS[key] || '●'}</span>
-                        <div style={{ flex: 1, textAlign: 'left' as const }}>
-                          <div style={{ fontWeight: 700, fontSize: 13, color: isActive ? cfg.color : '#111' }}>{cfg.label}</div>
-                          <div style={{ fontSize: 11, color: '#9ca3af', marginTop: 1 }}>{STATUS_DESC[key] || ''}</div>
-                        </div>
-                        {isActive && (
-                          <span style={{ marginLeft: 'auto', fontSize: 11, fontWeight: 700, color: cfg.color, background: cfg.bg, padding: '2px 8px', borderRadius: 99, border: `1px solid ${cfg.color}33`, flexShrink: 0 }}>
-                            ✓ Текущ
-                          </span>
-                        )}
-                      </button>
-                    )
-                  })}
-                </div>
-
-                {/* Tracking reminder */}
-                {order.status !== 'shipped' && order.status !== 'delivered' && (
-                  <div style={{ marginTop: 14, background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: 10, padding: '10px 14px', fontSize: 12, color: '#166534', display: 'flex', gap: 8, alignItems: 'center' }}>
-                    <span>💡</span>
-                    <span>След изпращане добави номера за проследяване в таба <strong>Детайли</strong>.</span>
-                  </div>
-                )}
-              </div>
             )}
 
             {/* ══════════════════════════════════════════════════════════

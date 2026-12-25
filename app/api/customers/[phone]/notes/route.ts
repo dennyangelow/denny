@@ -38,6 +38,10 @@ export async function POST(
       .single()
 
     if (error) throw error
+    if (body.call_outcome === 'not_interested') {
+      const { error: dateErr } = await supabaseAdmin.from('customers').update({ next_contact_date: null }).eq('id', customerId)
+      if (dateErr) throw dateErr
+    }
     return NextResponse.json({ success: true, note: data })
   } catch (error: any) {
     console.error('POST /api/customers/[phone]/notes error:', error)

@@ -68,6 +68,26 @@ export async function POST(req: NextRequest) {
   }
 }
 
+// запомня до коя дата са изчистени сметките с Atlas Terra
+export async function PATCH(req: NextRequest) {
+  try {
+    const { id, period_end } = await req.json()
+    if (!id || !/^\d{4}-\d{2}-\d{2}$/.test(period_end || '')) {
+      return NextResponse.json({ error: 'Невалидна заявка' }, { status: 400 })
+    }
+    const { error } = await supabaseAdmin.from('earnings_log')
+      .update({ period_end }).eq('id', id).eq('source', 'atlas_terra')
+    if (error) throw error
+    // по-късни дати от по-стари записи се махат, за да важи новата
+    const { error: clearErr } = await supabaseAdmin.from('earnings_log')
+      .update({ period_end: null }).eq('source', 'atlas_terra').gt('period_end', period_end)
+    if (clearErr) throw clearErr
+    return NextResponse.json({ ok: true })
+  } catch (error: any) {
+    return NextResponse.json({ error: error.message }, { status: 500 })
+  }
+}
+
 export async function DELETE(req: NextRequest) {
   try {
     const id = req.nextUrl.searchParams.get('id')
