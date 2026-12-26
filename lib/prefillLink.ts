@@ -23,7 +23,7 @@ export async function applyPrefillLink(): Promise<void> {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token }),
     })
     if (!d) return
-    const saved: Record<string, unknown> = { name: d.name || '', phone: d.phone || '', email: '' }
+    const saved: Record<string, unknown> = { name: d.name || '', phone: d.phone || '', email: d.email || '', invoice: d.invoice || undefined }
     const write = () => localStorage.setItem('da_customer_v1', JSON.stringify(saved))
     write()
     // офисът: намираме същия град и офис в списъка на Еконт
