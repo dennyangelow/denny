@@ -78,6 +78,8 @@ function isPublicApiRequest(pathname: string, method: string): boolean {
   //    запис, DELETE при успешна поръчка. И двата остават публични.
   if (pathname === '/api/carts/track')                                             return true
   if (pathname === '/api/admin/auth')                                               return true
+  // личен линк за попълване: route-ът проверява подпис; /api/prefill/link остава защитен
+  if (pathname === '/api/prefill' && method === 'POST')                             return true
   // ✅ v14: cron executor — няма admin cookie, проверява Bearer CRON_SECRET в route.ts
   if (pathname === '/api/automations/tick' && method === 'GET')                    return true
   // ✅ v15: checkout търсачките за градове/офиси на Еконт — вика ги публичната форма

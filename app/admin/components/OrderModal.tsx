@@ -10,6 +10,7 @@
 // ✅ getOfferTypes импортиран от OrdersTab (single source of truth)
 
 import { CallButtons } from './CallButtons'
+import { ViberOffer } from './ViberOffer'
 import { useState, useEffect, useRef } from 'react'
 import type { Order } from '@/lib/supabase'
 import { STATUS_LABELS, PAYMENT_LABELS, PAYMENT_STATUS_LABELS, COURIER_LABELS } from '@/lib/constants'
@@ -249,6 +250,22 @@ export function OrderModal({ order, onClose, onStatusChange, onPaymentChange, on
     win.document.close()
   }
 
+  // личен линк: клиентът отваря сайта с попълнени име, телефон и офис (30 дни)
+  const [viber, setViber] = useState(false)
+  const copyPrefillLink = async () => {
+    try {
+      const res = await fetch('/api/prefill/link', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ order_id: order.id }),
+      })
+      const d = await res.json()
+      if (!res.ok) throw new Error(d.error)
+      const url = window.location.origin + d.path
+      try { await navigator.clipboard.writeText(url); toast.success('Линкът е копиран') }
+      catch { window.prompt('Копирай линка:', url) }
+    } catch (e: any) { toast.error(e?.message || 'Грешка') }
+  }
+
   const copyAddress = () => {
     navigator.clipboard.writeText(`${order.customer_name}\n${order.customer_phone}\n${order.customer_address}, ${order.customer_city}`)
     toast.info('Адресът е копиран')
@@ -327,6 +344,9 @@ export function OrderModal({ order, onClose, onStatusChange, onPaymentChange, on
                 <button className="act" onClick={handlePrint} style={{ background: '#f9fafb', color: '#374151', borderColor: '#e5e7eb' }}>🖨</button>
                 <CallButtons phone={order.customer_phone} name={order.customer_name} email={order.customer_email} city={order.customer_city} />
                 <button className="act" onClick={copyAddress} style={{ background: '#f0f9ff', color: '#0ea5e9', borderColor: '#bae6fd' }}>📋 Адрес</button>
+                <button className="act" onClick={copyPrefillLink} style={{ background: '#f0fdf4', color: '#166534', borderColor: '#bbf7d0' }} title="Линк за нова поръчка с попълнени данни">🔗 Линк</button>
+                <button className="act" onClick={() => setViber(true)} style={{ background: '#f5f3ff', color: '#5b21b6', borderColor: '#ddd6fe' }}>💬 Viber</button>
+                {viber && <ViberOffer orderId={order.id} name={order.customer_name} phone={order.customer_phone} onClose={() => setViber(false)} />}
                 {onDelete && (
                   <button className="act" onClick={() => onDelete(order)} title="Изтрий завинаги" style={{ background: '#fef2f2', color: '#dc2626', borderColor: '#fecaca' }}>🗑</button>
                 )}

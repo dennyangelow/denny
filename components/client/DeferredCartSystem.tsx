@@ -9,6 +9,7 @@
 // ✅ Зареждането е отложено до idle (макс. 3s) или до първо cart:open.
 
 import { useEffect, useRef, useState } from 'react'
+import { applyPrefillLink } from '@/lib/prefillLink'
 import type { ComponentProps, ComponentType } from 'react'
 import type { CartSystem as CartSystemType } from '@/components/client/CartSystem'
 
@@ -30,7 +31,8 @@ export function DeferredCartSystem(props: CartProps) {
     const load = () => {
       if (loading.current) return
       loading.current = true
-      import('@/components/client/CartSystem')
+      applyPrefillLink()
+        .then(() => import('@/components/client/CartSystem'))
         .then(m => { if (!cancelled) setCart(() => m.CartSystem as ComponentType<CartProps>) })
         .catch(() => { loading.current = false })
     }

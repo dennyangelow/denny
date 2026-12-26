@@ -350,19 +350,32 @@ interface EcontCity   { id: number; name: string; postCode: string; regionName: 
 interface EcontOffice { id: number; code: string; name: string; address: string; phones: string; workingTimeFrom: string; workingTimeTo: string }
 
 // ─── EcontOfficePicker ────────────────────────────────────────────────────────
-function EcontOfficePicker({ onSelect }: {
+// ─── Запомнени данни: пазят се САМО в браузъра на клиента ───────────────────
+// Нарочно не търсим клиент по телефон на сървъра — така чужд човек би видял адреса му.
+const CUSTOMER_KEY = 'da_customer_v1'
+interface SavedCustomer { name: string; phone: string; email: string; econt?: { city: EcontCity; office: EcontOffice } }
+function loadCustomer(): SavedCustomer | null {
+  try {
+    const d = JSON.parse(localStorage.getItem(CUSTOMER_KEY) || 'null')
+    return d && typeof d.phone === 'string' ? d : null
+  } catch { return null }
+}
+
+function EcontOfficePicker({ initial, onSelect, onPick }: {
+  initial?: SavedCustomer['econt']
+  onPick: (econt: SavedCustomer['econt']) => void
   onSelect: (city: string, office: string, officeCode: string) => void
 }) {
-  const [cityQuery, setCityQuery]         = useState('')
+  const [cityQuery, setCityQuery]         = useState(initial?.city.name ?? '')
   const [cities, setCities]               = useState<EcontCity[]>([])
   const [citiesLoading, setCitiesLoading] = useState(false)
   const [citiesLoaded, setCitiesLoaded]   = useState(false)
   const [showCities, setShowCities]       = useState(false)
-  const [selectedCity, setSelectedCity]   = useState<EcontCity | null>(null)
+  const [selectedCity, setSelectedCity]   = useState<EcontCity | null>(initial?.city ?? null)
 
   const [offices, setOffices]               = useState<EcontOffice[]>([])
   const [officesLoading, setOfficesLoading] = useState(false)
-  const [selectedOffice, setSelectedOffice] = useState<EcontOffice | null>(null)
+  const [selectedOffice, setSelectedOffice] = useState<EcontOffice | null>(initial?.office ?? null)
   const [officeQuery, setOfficeQuery]       = useState('')
   const [showOffices, setShowOffices]       = useState(false)
 
@@ -395,7 +408,6 @@ function EcontOfficePicker({ onSelect }: {
     if (!selectedCity) return
     // ✅ Нулираме веднага — да не останат офисите от предишния град
     setOffices([])
-    setSelectedOffice(null)
     setOfficeQuery('')
 
     // Проверяваме session cache — кешираме и ПРАЗЕН резултат (няма офиси)
@@ -427,6 +439,13 @@ function EcontOfficePicker({ onSelect }: {
       .finally(() => setOfficesLoading(false))
   }, [selectedCity])
 
+  // запомненият офис може вече да е затворен
+  useEffect(() => {
+    if (selectedOffice && offices.length && !offices.some(o => o.code === selectedOffice.code)) {
+      setSelectedOffice(null); onPick(undefined); onSelect('', '', '')
+    }
+  }, [offices]) // eslint-disable-line react-hooks/exhaustive-deps
+
   const filteredCities = cityQuery.length >= 1
     ? cities.filter(c =>
         c.name.toLowerCase().startsWith(cityQuery.toLowerCase()) ||
@@ -444,12 +463,14 @@ function EcontOfficePicker({ onSelect }: {
     : offices
 
   const handleCitySelect = (city: EcontCity) => {
+    if (city.id !== selectedCity?.id) { setSelectedOffice(null); onPick(undefined); onSelect('', '', '') }
     setSelectedCity(city); setCityQuery(city.name); setShowCities(false)
   }
 
   const handleOfficeSelect = (office: EcontOffice) => {
     setSelectedOffice(office); setOfficeQuery(''); setShowOffices(false)
     if (selectedCity) {
+      onPick({ city: selectedCity, office })
       onSelect(selectedCity.name, `Офис Еконт: ${office.name}, ${office.address}`, office.code)
     }
   }
@@ -457,10 +478,11 @@ function EcontOfficePicker({ onSelect }: {
   const resetCity = () => {
     setSelectedCity(null); setCityQuery('')
     setOffices([]); setSelectedOffice(null); setOfficeQuery('')
+    onPick(undefined)
     onSelect('', '', '')
   }
   const resetOffice = () => {
-    setSelectedOffice(null); setOfficeQuery(''); onSelect('', '', '')
+    setSelectedOffice(null); setOfficeQuery(''); onPick(undefined); onSelect('', '', '')
   }
 
   const dropdownStyle: React.CSSProperties = {
@@ -1509,10 +1531,21 @@ function CartDrawer({
   marketingSettings: MarketingSettings | null; currencySymbol?: string
 }) {
   const [step, setStep]               = useState<'cart' | 'checkout'>('cart')
-  const [form, setForm]               = useState({ name: '', phone: '', email: '', notes: '' })
-  const [econtCity, setEcontCity]     = useState('')   // "София"
-  const [econtOffice, setEcontOffice] = useState('')   // "Офис Еконт: ..."
-  const [econtOfficeCode, setEcontOfficeCode] = useState('') // "1234"
+  const [saved] = useState(loadCustomer)
+  const [form, setForm]               = useState({ name: saved?.name ?? '', phone: saved?.phone ?? '', email: saved?.email ?? '', notes: '' })
+  const [econtCity, setEcontCity]     = useState(saved?.econt?.city.name ?? '')   // "София"
+  const [econtOffice, setEcontOffice] = useState(saved?.econt ? `Офис Еконт: ${saved.econt.office.name}, ${saved.econt.office.address}` : '')
+  const [econtOfficeCode, setEcontOfficeCode] = useState(saved?.econt?.office.code ?? '') // "1234"
+  const [econt, setEcont]             = useState(saved?.econt)
+  const [remember, setRemember]       = useState(true)
+  const [prefilled, setPrefilled]     = useState(!!saved)
+  const [pickerKey, setPickerKey]     = useState(0)
+  const forgetCustomer = () => {
+    try { localStorage.removeItem(CUSTOMER_KEY) } catch {}
+    setForm(f => ({ ...f, name: '', phone: '', email: '' }))
+    setEcontCity(''); setEcontOffice(''); setEcontOfficeCode(''); setEcont(undefined)
+    setPrefilled(false); setPickerKey(k => k + 1)
+  }
   const [invoice, setInvoice]         = useState<InvoiceData>({ type: 'none' })
 
   // ── Abandoned cart tracking ──────────────────────────────────────────────
@@ -1523,7 +1556,7 @@ function CartDrawer({
   useEffect(() => {
     const email = form.email.trim().toLowerCase()
     const isValidEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
-    if (!isValidEmail || items.length === 0) return
+    if (step !== 'checkout' || !isValidEmail || items.length === 0) return
 
     const timeoutId = setTimeout(() => {
       fetch('/api/carts/track', {
@@ -1543,7 +1576,7 @@ function CartDrawer({
     }, 1500) // изчакваме клиентът да спре да пише
 
     return () => clearTimeout(timeoutId)
-  }, [form.email, form.name, form.phone, items])
+  }, [form.email, form.name, form.phone, items, step])
   const [submitting, setSubmitting]   = useState(false)
   const [done, setDone]               = useState(false)
   const [orderNumber, setOrderNumber] = useState('')
@@ -1740,6 +1773,10 @@ function CartDrawer({
       setLastOrderShipping(+shipping.toFixed(2))
       setLastOrderTotal(+total.toFixed(2))
       setLastOrderSavings(+totalSavings.toFixed(2))
+      try {
+        if (remember) localStorage.setItem(CUSTOMER_KEY, JSON.stringify({ name: form.name.trim(), phone: form.phone.trim(), email: form.email.trim(), econt }))
+        else localStorage.removeItem(CUSTOMER_KEY)
+      } catch {}
       setDone(true); onClearCart()
 
       // Маркираме abandoned-cart drafta (ако има) като завършен — spre reminder-a
@@ -2125,6 +2162,13 @@ function CartDrawer({
                 </div>
               </div>
 
+              {prefilled && (
+                <div style={{ marginBottom: 10, fontSize: 12, color: '#166534', background: '#f0fdf4', borderRadius: 10, padding: '8px 12px' }}>
+                  Попълнихме данните от миналата поръчка. Провери ги.{' '}
+                  <button type="button" onClick={forgetCustomer} style={{ background: 'none', border: 'none', color: '#166534', textDecoration: 'underline', fontWeight: 700, cursor: 'pointer', padding: 0 }}>Изчисти</button>
+                </div>
+              )}
+
               {/* Данни */}
               <div style={{ marginBottom: 13 }}>
                 <div style={{ fontSize: 10.5, fontWeight: 800, color: '#94a3b8', letterSpacing: '0.08em', textTransform: 'uppercase' as const, marginBottom: 8 }}>👤 Данни за получателя</div>
@@ -2144,11 +2188,15 @@ function CartDrawer({
                     <span>Поръчката съдържа <strong>{heavyItemsQty} × 20л канистри</strong>. Поради тегло (над 30 кг) доставката е само до офис на Еконт.</span>
                   </div>
                 )}
-                <EcontOfficePicker onSelect={(city, office, code) => {
+                <EcontOfficePicker key={pickerKey} initial={econt} onPick={setEcont} onSelect={(city, office, code) => {
                   setEcontCity(city)
                   setEcontOffice(office)
                   setEcontOfficeCode(code)
                 }} />
+                <label style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 10, fontSize: 12, color: '#475569', cursor: 'pointer' }}>
+                  <input type="checkbox" checked={remember} onChange={e => setRemember(e.target.checked)} />
+                  Запомни ме за следващата поръчка
+                </label>
               </div>
 
               {/* Бележки */}
