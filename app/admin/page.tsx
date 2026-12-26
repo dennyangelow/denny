@@ -33,6 +33,7 @@ import { Sidebar }            from './components/Sidebar'
 import { DashboardTab }       from './components/DashboardTab'
 import { OrdersTab }          from './components/OrdersTab'
 import { EmailTab }           from './components/EmailTab'
+import { LandingTab }         from './components/LandingTab'
 import { LeadsTab }           from './components/LeadsTab'
 import { ContentTab }         from './components/ContentTab'
 import { BlogTab }            from './components/BlogTab'
@@ -241,6 +242,7 @@ export default function AdminPage() {
             ? <LeadsTab leads={leads} />
             : <p style={{ padding: 28, color: '#6b7280', fontSize: 14 }}>Зарежда контактите…</p>)}
           {tab === 'email' && <EmailTab />}
+          {tab === 'landing' && <LandingTab />}
           {tab === 'content'      && <ContentTab />}
           {tab === 'blog'         && <BlogTab />}
           {tab === 'marketing'    && <MarketingTab />}

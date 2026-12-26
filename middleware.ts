@@ -63,6 +63,8 @@ function isPublicApiRequest(pathname: string, method: string): boolean {
   if (pathname === '/api/orders' && method === 'POST')                             return true
   if (pathname.match(/^\/api\/orders\/[^/]+\/notify$/) && method === 'POST')       return true
   if (pathname === '/api/leads' && method === 'POST')                              return true
+  // заявки от рекламната страница /oferta (само POST; GET/PATCH остават за admin)
+  if (pathname === '/api/offers' && method === 'POST')                             return true
   // ✅ НОВО: публична форма за отзиви — винаги пише status='pending' на
   //    сървъра (виж route.ts), затова е безопасно публична. /api/reviews
   //    (admin CRUD) остава защитен — само тази под-пътека е изключение.

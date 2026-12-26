@@ -36,6 +36,7 @@ export const NAV_ITEMS = [
   { id: 'orders',       icon: '◫',  label: 'Поръчки'      },
   { id: 'leads',        icon: '👥', label: 'Контакти'     },
   { id: 'email',        icon: '📧', label: 'Имейл'        },
+  { id: 'landing',      icon: '🎯', label: 'Лендинг страници' },
   { id: 'content',      icon: '✦',  label: 'Продукти'     },
   { id: 'blog',         icon: '📝', label: 'Блог'         },
   { id: 'marketing',    icon: '📣', label: 'Маркетинг'    },
