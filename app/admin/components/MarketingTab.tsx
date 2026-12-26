@@ -58,6 +58,7 @@ export interface UpsellOffer {
                                     //    само от homepage витрината, но си остава напълно активна навсякъде другаде.
   display_style?: 'interactive' | 'showcase'  // ✅ 'interactive' (default) = степъри. 'showcase' = готови карти (виж по-долу).
   showcase_cards?: ShowcaseCard[]  // ✅ Само когато display_style === 'showcase'.
+  card_note?: string               // текст под бутона „Вземи пакета“
   urgency_text?: string            // ✅ Кратък текст за краен срок/спешност, показва се до всеки бутон "Добави"
   cta_label?: string                // ✅ Текст на бутона на всяка showcase карта (default "🛒 Вземи пакета")
 }
@@ -823,6 +824,13 @@ function OfferCard({ offer, index, total, onUpdate, onDelete, onMove, products, 
                       </Label>
                       <Field value={offer.urgency_text || ''} onChange={v => onUpdate({ urgency_text: v })}
                         placeholder="⏳ Валидно до 30.09.2026" />
+                    </div>
+                    <div style={{ maxWidth: 260, flex: 1 }}>
+                      <Label hint='Показва се под бутона на всяка карта. Спестената сума и цената на литър се смятат сами от цените на продуктите.'>
+                        Текст под бутона
+                      </Label>
+                      <Field value={offer.card_note || ''} onChange={v => onUpdate({ card_note: v })}
+                        placeholder="🚚 Безплатна доставка · 💵 Плащаш при получаване" />
                     </div>
                   </div>
                 </>

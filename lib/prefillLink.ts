@@ -1,8 +1,21 @@
 // Отворен личен линк (/#p=...) → записва данните там, откъдето количката ги чете.
 export async function applyPrefillLink(): Promise<void> {
-  const token = new URLSearchParams(window.location.hash.slice(1)).get('p')
-  if (!token) return
+  const hash = new URLSearchParams(window.location.hash.slice(1))
+  const token = hash.get('p'), offer = hash.get('o'), card = hash.get('c')
+  if (!token && !offer) return
   window.history.replaceState(null, '', window.location.pathname + window.location.search)
+  if (offer && card) {
+    // пакетът се слага в количката от OffersShowcase; същият линк не добавя два пъти в рамките на час
+    try {
+      const seen = `da_offer_added:${offer}:${card}`
+      if (Date.now() - Number(localStorage.getItem(seen) || 0) > 3_600_000) {
+        localStorage.setItem(seen, String(Date.now()))
+        sessionStorage.setItem('da_pending_offer', JSON.stringify({ o: offer, c: card }))
+        window.dispatchEvent(new Event('offer:pending'))
+      }
+    } catch {}
+  }
+  if (!token) return
   const get = (url: string, init?: RequestInit) =>
     fetch(url, { ...init, signal: AbortSignal.timeout(6000) }).then(r => r.ok ? r.json() : null)
   try {

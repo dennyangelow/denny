@@ -52,6 +52,7 @@ export interface UpsellOffer {
   display_style?: 'interactive' | 'showcase'  // ✅ 'interactive' (default) = степъри, клиентът сам разпределя
                                     //    бройки. 'showcase' = статични карти (виж showcase_cards).
   showcase_cards?: ShowcaseCard[]  // ✅ Само когато display_style === 'showcase'.
+  card_note?: string               // текст под бутона „Вземи пакета“ (от Маркетинг)
   urgency_text?: string            // ✅ Кратък текст за краен срок/спешност, показва се до всеки бутон
                                     //    "Добави в количката" (напр. "Валидно до 30.09.2026").
   cta_label?: string                // ✅ Текст на бутона на всяка showcase карта (default "🛒 Вземи пакета")

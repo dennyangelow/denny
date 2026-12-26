@@ -24,6 +24,7 @@ export function ViberOffer({ orderId, name, phone, onClose }: { orderId: string;
   const [text, setText] = useState('')
   const [link, setLink] = useState('')
   const [lastSent, setLastSent] = useState<string | null>(null)
+  const [card, setCard] = useState('')
 
   const post = async (body: object) => {
     const res = await fetch('/api/prefill/link', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
@@ -32,7 +33,7 @@ export function ViberOffer({ orderId, name, phone, onClose }: { orderId: string;
     return d
   }
   const pick = (t: string) => {
-    setTitle(t)
+    setTitle(t); setCard('')
     let saved: string | null = null
     try { saved = localStorage.getItem(`viber:${t}`) } catch {}
     setText(saved || template(t))
@@ -50,7 +51,16 @@ export function ViberOffer({ orderId, name, phone, onClose }: { orderId: string;
   }, [orderId]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const urgency = offers.find(o => o.title === title)?.urgency_text || ''
-  const message = text.replace('{име}', name.trim().split(' ')[0]).replace('{срок}', urgency).replace('{линк}', link)
+  const offer = offers.find(o => o.title === title)
+  const cards: any[] = offer?.display_style === 'showcase' ? offer.showcase_cards || [] : []
+  const cardId = card || cards[0]?.id
+  const offerHash = cardId ? `o=${offer.id}&c=${cardId}` : ''
+  const fullLink = offerHash && link ? `${link}&${offerHash}` : link
+  const copyPublic = () => {
+    const url = `${window.location.origin}/#${offerHash}`
+    navigator.clipboard.writeText(url).then(() => toast.success('Общият линк е копиран'), () => window.prompt('Копирай линка:', url))
+  }
+  const message = text.replace('{име}', name.trim().split(' ')[0]).replace('{срок}', urgency).replace('{линк}', fullLink)
 
   const send = async () => {
     try { await navigator.clipboard.writeText(message) }
@@ -69,10 +79,18 @@ export function ViberOffer({ orderId, name, phone, onClose }: { orderId: string;
         <select value={title} onChange={e => pick(e.target.value)} style={btn}>
           {offers.map(o => <option key={o.id} value={o.title}>{o.title}</option>)}
         </select>
+        {cards.length > 0 && (
+          <label style={{ fontSize: 13 }}>Кой пакет да влезе в количката:{' '}
+            <select value={cardId} onChange={e => setCard(e.target.value)} style={btn}>
+              {cards.map(c => <option key={c.id} value={c.id}>{c.label}</option>)}
+            </select>
+          </label>
+        )}
         <textarea value={text} rows={16} style={{ ...btn, cursor: 'text', fontWeight: 400, fontSize: 13, lineHeight: 1.5 }}
           onChange={e => { setText(e.target.value); try { localStorage.setItem(`viber:${title}`, e.target.value) } catch {} }} />
         <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
           <button style={btn} onClick={() => { try { localStorage.removeItem(`viber:${title}`) } catch {} setText(template(title)) }}>Първоначален текст</button>
+          {offerHash && <button style={btn} onClick={copyPublic} title="Без лични данни – за Facebook и групи">Общ линк</button>}
           <button style={btn} onClick={onClose}>Затвори</button>
           <button disabled={!link || !title} onClick={send} style={{ ...btn, background: '#7360f2', color: '#fff' }}>Копирай и отвори Viber</button>
         </div>

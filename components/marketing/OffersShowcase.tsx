@@ -220,6 +220,23 @@ function OfferPromoCard({
     setTimeout(() => setAddedCardId(null), 2200)
   }
 
+  // отворен линк към оферта → същото като натискане на „Вземи пакета“
+  useEffect(() => {
+    const run = () => {
+      if (!showcaseMode) return
+      try {
+        const p = JSON.parse(sessionStorage.getItem('da_pending_offer') || 'null')
+        const card = p?.o === offer.id ? offer.showcase_cards?.find(c => c.id === p.c) : undefined
+        if (!card || !resolveShowcaseCard(card, byId, groupReq?.size_liters).allResolved) return
+        sessionStorage.removeItem('da_pending_offer')
+        handleAddShowcaseCard(card)
+      } catch {}
+    }
+    run()
+    window.addEventListener('offer:pending', run)
+    return () => window.removeEventListener('offer:pending', run)
+  }, [offer, byId]) // eslint-disable-line react-hooks/exhaustive-deps
+
   function handleAdd() {
     if (groupReq) {
       // Добавя точно това, което клиентът е избрал в степърите — нищо повече.
@@ -436,6 +453,22 @@ function OfferPromoCard({
                     >
                       {isAdded ? '✓ Добавено' : allResolved ? (offer.cta_label || '🛒 Вземи пакета') : 'Няма наличност'}
                     </button>
+                    {(() => {
+                      // какво печели клиентът: стойността на подаръка и крайната цена на литър
+                      const gift = offer.offer_product_id ? byId.get(offer.offer_product_id) : undefined
+                      const gv = gift ? pickVariant(gift, offer.offer_variant_id) : null
+                      if (!allResolved || !gv || offer.discount_pct !== 100 || (offer.reward_qty || 1) !== 1) return null
+                      const { rows: r, total } = resolveShowcaseCard(card, byId, groupReq?.size_liters)
+                      const liters = r.reduce((n, x) => n + (Number(x.variant.size_liters) || 0) * x.qty, Number(gv.size_liters) || 0)
+                      return (
+                        <div style={{ textAlign: 'center', lineHeight: 1.5, marginTop: 8 }}>
+                          <div style={{ fontWeight: 800, fontSize: 14, color: '#166534' }}>
+                            🎁 Спестяваш {gv.price.toFixed(2)} {sym}{liters > 0 && ` · ${(total / liters).toFixed(2)} ${sym}/л`}
+                          </div>
+                          {offer.card_note && <div style={{ fontSize: 12, color: '#475569', whiteSpace: 'pre-line' }}>{offer.card_note}</div>}
+                        </div>
+                      )
+                    })()}
                     {offer.urgency_text && (
                       <span className="mk-offer-showcase-urgency">{offer.urgency_text}</span>
                     )}
