@@ -353,7 +353,7 @@ interface EcontOffice { id: number; code: string; name: string; address: string;
 // ─── Запомнени данни: пазят се САМО в браузъра на клиента ───────────────────
 // Нарочно не търсим клиент по телефон на сървъра — така чужд човек би видял адреса му.
 const CUSTOMER_KEY = 'da_customer_v1'
-// фактура се помни само за фирма — при физическо лице има ЕГН
+// фактурата се помни без ЕГН — него клиентът пише всеки път
 interface SavedCustomer { name: string; phone: string; email: string; econt?: { city: EcontCity; office: EcontOffice }; invoice?: InvoiceData }
 function loadCustomer(): SavedCustomer | null {
   try {
@@ -1548,7 +1548,7 @@ function CartDrawer({
     setInvoice({ type: 'none' })
     setPrefilled(false); setPickerKey(k => k + 1)
   }
-  const [invoice, setInvoice]         = useState<InvoiceData>(saved?.invoice?.type === 'company' ? saved.invoice : { type: 'none' })
+  const [invoice, setInvoice]         = useState<InvoiceData>(saved?.invoice ?? { type: 'none' })
 
   // ── Abandoned cart tracking ──────────────────────────────────────────────
   // Debounced draft запис веднага щом клиентът въведе валиден имейл, докато
@@ -1776,7 +1776,7 @@ function CartDrawer({
       setLastOrderTotal(+total.toFixed(2))
       setLastOrderSavings(+totalSavings.toFixed(2))
       try {
-        if (remember) localStorage.setItem(CUSTOMER_KEY, JSON.stringify({ name: form.name.trim(), phone: form.phone.trim(), email: form.email.trim(), econt, invoice: invoice.type === 'company' ? invoice : undefined }))
+        if (remember) localStorage.setItem(CUSTOMER_KEY, JSON.stringify({ name: form.name.trim(), phone: form.phone.trim(), email: form.email.trim(), econt, invoice: invoice.type !== 'none' ? { ...invoice, person_egn: undefined, _savedType: undefined } : undefined }))
         else localStorage.removeItem(CUSTOMER_KEY)
       } catch {}
       setDone(true); onClearCart()

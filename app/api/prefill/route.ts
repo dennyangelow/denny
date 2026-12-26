@@ -16,11 +16,11 @@ export async function POST(req: NextRequest) {
     .select('customer_name, customer_phone, customer_email, customer_city, customer_address, invoice_data').eq('id', id).maybeSingle()
   if (!data) return NextResponse.json({ error: 'Няма такава поръчка' }, { status: 404 })
 
-  // само фирмена фактура: личните данни на физическо лице (ЕГН) не излизат през линк
+  // ЕГН никога не излиза през линк
   const inv = data.invoice_data
   return NextResponse.json(
     { name: data.customer_name, phone: data.customer_phone, city: data.customer_city, address: data.customer_address,
-      email: data.customer_email, invoice: inv?.type === 'company' ? inv : null },
+      email: data.customer_email, invoice: inv ? { ...inv, person_egn: undefined } : null },
     { headers: { 'Cache-Control': 'no-store' } },
   )
 }
