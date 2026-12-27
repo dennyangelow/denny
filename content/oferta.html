@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Плащаш 300 л, получаваш 420 л — Atlas Terra оферта | Denny Angelow</title>
-<meta name="description" content="+40% литри подарък на всеки пълни 300 л Atlas Terra, AMINO и NITRO. Безплатен почвен, листен и воден анализ, консултация с агроном и плащане при доставка. Остави номер — обаждам ти се.">
+<title>Atlas Terra пакети от 100 л — до 40% подарък | Denny Angelow</title>
+<meta name="description" content="100 л + 20 л, 200 л + 40 л, 300 л + 120 л или 600 л + 240 л подарък. Плащаш при доставка. Остави име и телефон и ти се обаждам с точна сметка.">
 <!-- Рекламна страница: не се индексира, за да не се конкурира с основния сайт. Махни реда, ако искаш да излиза в Google. -->
 <meta name="robots" content="noindex, follow">
 <link rel="canonical" href="https://dennyangelow.com/oferta">
@@ -12,8 +12,8 @@
 <meta property="og:type" content="website">
 <meta property="og:locale" content="bg_BG">
 <meta property="og:site_name" content="Denny Angelow">
-<meta property="og:title" content="Плащаш 300 л — получаваш 420 л | Atlas Terra">
-<meta property="og:description" content="+40% литри подарък на всеки пълни 300 л + безплатен почвен, листен и воден анализ. Остави номер — обаждам ти се лично.">
+<meta property="og:title" content="Atlas Terra пакети от 100 л — до 40% подарък">
+<meta property="og:description" content="100 л + 20 л, 200 л + 40 л, 300 л + 120 л или 600 л + 240 л подарък. Плащаш при доставка. Остави име и телефон и ти се обаждам с точна сметка.">
 <meta property="og:url" content="https://dennyangelow.com/oferta">
 <meta property="og:image" content="https://dennyangelow.com/oferta-og.jpg">
 <meta property="og:image:width" content="1200">
@@ -250,6 +250,10 @@ footer a{color:var(--g100)}
 .sticky .btn{flex:1;padding:14px 10px;font-size:15px}
 @media(min-width:960px){.sticky{display:none}body{padding-bottom:0}}
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;transition:none!important}}
+.more>summary{cursor:pointer;text-align:center;font-weight:800;font-size:18px;padding:8px 16px;color:#1b4332}.more[open]>summary{margin-bottom:24px}
+@media(max-width:700px){.hero .ticks,.hero .badge,.hero .cta-row{display:none}.hero h1{font-size:34px}}
+@media(min-width:1000px){.tiers{grid-template-columns:repeat(3,1fr)}}
+@media(min-width:700px) and (max-width:999px){.tiers{grid-template-columns:repeat(3,1fr)}}
 </style>
 </head>
 <body>
@@ -269,8 +273,8 @@ footer a{color:var(--g100)}
   <div class="wrap grid">
     <div>
       <div class="badge">🎁 Оферта за стопанства · зърно · лозя · овощни · оранжерии</div>
-      <h1>Плащаш <em>300 литра.</em><br>Получаваш 420.</h1>
-      <p class="sub"><b>+40% литри подарък</b> на всеки пълни 300 л Atlas Terra, AMINO и NITRO — български биостимулатори, регистрирани за екологично земеделие. Смесваш трите свободно.</p>
+      <h1>До <em>40% подарък</em><br>Пакети от 100 литра.</h1>
+      <p class="sub">Atlas Terra, AMINO и NITRO — български биостимулатори, регистрирани за екологично земеделие. <b>100 + 20 л</b>, <b>300 + 120 л</b> или <b>600 + 240 л</b>. Плащаш при доставка.</p>
       <ul class="ticks">
         <li><span><b>Безплатен почвен, листен и воден анализ</b> от акредитирана лаборатория + консултации с агроном (при поръчка над 60 л)</span></li>
         <li><span><b>Лично обаждане от мен</b> — подреждаме култури, дози и точния пакет. Без ангажимент.</span></li>
@@ -280,12 +284,7 @@ footer a{color:var(--g100)}
         <a class="btn btn-gold" href="#leadCard" data-track="cta_hero">Искам оферта и обаждане →</a>
         <a class="btn btn-ghost" data-wa data-track="click_whatsapp" href="#">💬 Пиши във WhatsApp</a>
       </div>
-      <div class="eq" aria-label="300 литра платени плюс 120 литра подарък са 420 литра">
-        <div class="b"><b>300 л</b><small>ПЛАЩАШ</small></div><div class="op">+</div>
-        <div class="b gift"><b>120 л</b><small>🎁 ПОДАРЪК</small></div><div class="op">=</div>
-        <div class="b total"><b>420 л</b><small>ПОЛУЧАВАШ</small></div>
-      </div>
-    </div>
+          </div>
 
     <!-- LEAD CARD -->
     <div class="card" id="leadCard">
@@ -338,7 +337,7 @@ footer a{color:var(--g100)}
               <label class="f" for="b_vol">Колко литра планираш?</label>
               <select class="in" id="b_vol" name="volume">
                 <option value="">Не знам още</option>
-                <option>до 100 л</option><option>100–300 л</option><option>300–600 л</option><option>над 600 л</option>
+                <option>под 100 л</option><option>100 л</option><option>200 л</option><option>300 л</option><option>600 л</option><option>над 600 л</option>
               </select>
             </div>
             <div>
@@ -353,6 +352,7 @@ footer a{color:var(--g100)}
           <label class="f" for="b_email">Имейл (по желание — за писмена оферта)</label>
           <input class="in" id="b_email" name="email" type="email" inputmode="email" autocomplete="email" placeholder="ime@domain.bg">
           <div class="err" id="b_email_e"></div>
+<label style="display:flex;gap:8px;font-size:13px;margin:8px 0;cursor:pointer"><input type="checkbox" id="b_consent"> Искам да получавам съвети и оферти по имейл. Мога да се отпиша по всяко време.</label>
           <label class="f" for="b_note">Нещо важно да знам? (по желание)</label>
           <input class="in" id="b_note" name="note" type="text" maxlength="300" placeholder="напр. почвата ми е кисела, имам капково…">
           <button class="btn btn-green btn-block" type="submit" id="b_btn" style="margin-top:16px">Изпрати подробностите</button>
@@ -390,6 +390,27 @@ footer a{color:var(--g100)}
   </div>
 </section>
 
+<!-- ═════════ OFFER ═════════ -->
+<section id="offer">
+  <div class="wrap center">
+    <span class="eyebrow">Три пакета · една оферта</span>
+    <h2>Избери своя пакет</h2>
+    <p class="lead">При 100 л получаваш 20 л подарък, при 200 л – 40 л, а на всеки пълни 300 л – 120 л.</p>
+    <div class="tiers" style="text-align:left">
+      <div class="tier"><span class="tag">+20% ОТГОРЕ</span><h3>Получаваш</h3><div class="big">120 л</div>
+        <ul><li><span>Плащаш</span><b>100 л</b></li><li><span>🎁 Подарък</span><b>+20 л</b></li><li><span>Туби по 20 л</span><b>6 (1 е подарък)</b></li><li><span>Цена</span><b>1 472,40 €</b></li><li><span>Спестяваш</span><b>294,48 €</b></li></ul>
+        <a class="btn btn-gold btn-block" href="#leadCard" data-vol="100 л" data-track="cta_tier_100">Искам 100 л + 20 л</a></div>
+      <div class="tier hot"><span class="tag">+40% ОТГОРЕ</span><h3>Получаваш</h3><div class="big">420 л</div>
+        <ul><li><span>Плащаш</span><b>300 л</b></li><li><span>🎁 Подарък</span><b>+120 л</b></li><li><span>Туби по 20 л</span><b>21 (6 са подарък)</b></li><li><span>Цена</span><b>4 417,20 €</b></li><li><span>Спестяваш</span><b>1 766,88 €</b></li></ul>
+        <a class="btn btn-gold btn-block" href="#leadCard" data-vol="300 л" data-track="cta_tier_300">Искам 300 л + 120 л</a></div>
+      <div class="tier"><span class="tag">+40% ОТГОРЕ</span><h3>Получаваш</h3><div class="big">840 л</div>
+        <ul><li><span>Плащаш</span><b>600 л</b></li><li><span>🎁 Подарък</span><b>+240 л</b></li><li><span>Туби по 20 л</span><b>42 (12 са подарък)</b></li><li><span>Цена</span><b>8 834,40 €</b></li><li><span>Спестяваш</span><b>3 533,76 €</b></li></ul>
+        <a class="btn btn-gold btn-block" href="#leadCard" data-vol="600 л" data-track="cta_tier_600">Искам 600 л + 240 л</a></div>
+    </div>
+    <p class="note">Сметките са при равна смес Atlas Terra + AMINO + NITRO (средно 14,72 €/л, цени от магазина за 20 л туба). Свободно комбинираш продуктите — точната сума я потвърждаваме по телефона. Над 600 л — индивидуална оферта.</p>
+  </div>
+</section>
+
 <!-- ═════════ TRUST ═════════ -->
 <div class="trust"><div class="wrap">
   <div><b>100K+</b><small>последователи в TikTok и Facebook</small></div>
@@ -398,24 +419,6 @@ footer a{color:var(--g100)}
   <div><b>БАБХ</b><small>регистриран за екологично земеделие</small></div>
   <div><b>🇧🇬</b><small>произведено в България</small></div>
 </div></div>
-
-<!-- ═════════ OFFER ═════════ -->
-<section id="offer">
-  <div class="wrap center">
-    <span class="eyebrow">Как работи подаръкът</span>
-    <h2>Колкото повече вземаш, толкова повече получаваш</h2>
-    <p class="lead">На всеки <b>пълни 300 литра</b> получаваш още <b>120 литра подарък</b> в същото съотношение. Подаръкът се повтаря — не е еднократен.</p>
-    <div class="tiers" style="text-align:left">
-      <div class="tier"><h3>1 праг</h3><div class="big">300 л <small>→ 420 л</small></div>
-        <ul><li><span>Плащаш</span><b>4 417,20 €</b></li><li><span>Подарък</span><b>+120 л</b></li><li><span>Цена на литър</span><b>10,52 €</b></li><li><span>Спестяваш</span><b>1 766,88 €</b></li></ul></div>
-      <div class="tier hot"><span class="tag">НАЙ-ИЗБИРАНО</span><h3>2 прага</h3><div class="big">600 л <small>→ 840 л</small></div>
-        <ul><li><span>Плащаш</span><b>8 834,40 €</b></li><li><span>Подарък</span><b>+240 л</b></li><li><span>Цена на литър</span><b>10,52 €</b></li><li><span>Спестяваш</span><b>3 533,76 €</b></li></ul></div>
-      <div class="tier"><h3>3 прага</h3><div class="big">900 л <small>→ 1 260 л</small></div>
-        <ul><li><span>Плащаш</span><b>13 251,60 €</b></li><li><span>Подарък</span><b>+360 л</b></li><li><span>Цена на литър</span><b>10,52 €</b></li><li><span>Спестяваш</span><b>5 300,64 €</b></li></ul></div>
-    </div>
-    <p class="note">Сметките са при равна смес Atlas Terra + AMINO + NITRO (средно 14,72 €/л, цени от магазина за 20 л туба). Свободно комбинираш продуктите — точната сума я потвърждаваме по телефона. Над 900 л — индивидуална оферта.</p>
-  </div>
-</section>
 
 <!-- ═════════ CALCULATOR ═════════ -->
 <section class="calc" id="calc">
@@ -513,23 +516,14 @@ footer a{color:var(--g100)}
 </section>
 
 <!-- ═════════ DOSES ═════════ -->
-<section id="doses">
+<section id="doses" style="padding:32px 0">
   <div class="wrap center">
-    <span class="eyebrow">Норми на приложение</span>
-    <h2>Колко мл на декар — по култура</h2>
-    <p class="lead">Листно приложение, мл на декар за третиране (данни от етикетите). Точният брой третирания и срокове — в плана, който получаваш.</p>
-    <div class="tw"><table>
-      <thead><tr><th>Култура</th><th>Atlas Terra</th><th>AMINO</th><th>NITRO</th></tr></thead>
-      <tbody>
-        <tr><td>Пшеница, ечемик</td><td>200–300</td><td>200–300</td><td>200–300</td></tr>
-        <tr><td>Царевица</td><td>200–300</td><td>200–300</td><td>200–300</td></tr>
-        <tr><td>Слънчоглед, рапица</td><td>200–300</td><td>200–300</td><td>200–300</td></tr>
-        <tr><td>Лозя</td><td>300–500</td><td>300–500</td><td>—</td></tr>
-        <tr><td>Овощни</td><td>300–500</td><td>300–500</td><td>300–500</td></tr>
-        <tr><td>Домати</td><td>300–400</td><td>300–500</td><td>300–500</td></tr>
-        <tr><td>Краставици</td><td>300–400</td><td>300–500</td><td>—</td></tr>
-      </tbody></table></div>
-    <p class="note">Почвено приложение/фертигация — по-високи норми според културата. Прочети етикета на продукта преди употреба.</p>
+    <h3 style="margin:0 0 14px">Ориентировъчна доза (листно)</h3>
+    <div style="display:flex;flex-wrap:wrap;gap:12px;max-width:640px;margin:0 auto">
+      <div style="background:#fff;border:1px solid var(--line);border-radius:14px;padding:14px 18px;flex:1 1 240px">🌾 Пшеница, царевица, слънчоглед, рапица<br><b style="font-size:22px">200–300 мл/дка</b></div>
+      <div style="background:#fff;border:1px solid var(--line);border-radius:14px;padding:14px 18px;flex:1 1 240px">🍇 Лозя, овощни, зеленчуци<br><b style="font-size:22px">300–500 мл/дка</b></div>
+    </div>
+    <p class="note">За едно третиране. Точната доза зависи от продукта и културата: виж етикета. Получаваш я и в плана за твоето стопанство.</p>
   </div>
 </section>
 
@@ -588,13 +582,13 @@ footer a{color:var(--g100)}
   <div class="wrap">
     <div class="center"><span class="eyebrow">Въпроси</span><h2>Най-честите въпроси</h2></div>
     <div class="faq">
-      <details><summary>Как точно работи „+40% подарък“?</summary><p>На всеки пълни 300 л, които поръчваш, получаваш още 120 л подарък — в същото съотношение продукти. Т.е. 300 л → 420 л, 600 л → 840 л, 900 л → 1 260 л. Подаръкът се повтаря за всеки следващ пълен праг.</p></details>
+      <details><summary>Как точно работи „+40% подарък“?</summary><p>При 100 л получаваш 20 л подарък, при 200 л – 40 л, а на всеки пълни 300 л – 120 л. 300 л → 420 л, 600 л → 840 л. Подаръкът е в същото съотношение продукти, които си избрал.</p></details>
       <details><summary>Мога ли да смесвам Atlas Terra, AMINO и NITRO?</summary><p>Да. Комбинираш свободно трите продукта. Подаръкът е в същото съотношение като поръчката ти. При равна смес средната цена е 14,72 €/л.</p></details>
       <details><summary>Какво включва безплатният мониторинг?</summary><p>При поръчка над 60 л получаваш безплатен почвен, листен и воден анализ от акредитирана лаборатория и консултации с агроном — за да определите точните нужди на културата.</p></details>
       <details><summary>Съвместими ли са продуктите с моята технология?</summary><p>Продуктите са течни и се смесват в един резервоар; ползват се листно и през фертигация. Съвместимост с конкретни препарати и график — уточняваме в разговора, за да няма изненади.</p></details>
       <details><summary>Екологично земеделие и Екосхема №3 — какво означава „регистриран“?</summary><p>Продуктите са регистрирани в БАБХ за екологично земеделие и са кандидати за включване в Екосхема №3. Това не е равнозначно на сертификация за биологично производство по Регламент (ЕС) 2018/848. Преди употреба провери етикета и изискванията на твоята схема.</p></details>
       <details><summary>Колко време до получаване и как плащам?</summary><p>Доставка с Еконт — експресно 1–2 работни дни до офис. Плащаш при доставка (наложен платеж).</p></details>
-      <details><summary>Ако ми трябват по-малко от 300 л?</summary><p>Можеш да направиш обща поръчка с колеги/съседи (отбележи го във формата) или да разгледаш офертите в магазина за по-малки количества. Ще те насоча към най-изгодния вариант — без да купуваш повече от нужното.</p></details>
+      <details><summary>Ако ми трябват по-малко от 300 л?</summary><p>Можеш да вземеш пакета 100 л + 20 л подарък или да направиш обща поръчка с колеги и съседи.</p></details>
       <details><summary>Задължавам ли се с нещо, ако оставя телефон?</summary><p>Не. Обаждам ти се, отговарям на въпросите ти и ти пращам оферта. Решаваш ти — без натиск.</p></details>
     </div>
   </div>
@@ -604,7 +598,7 @@ footer a{color:var(--g100)}
 <section class="final" id="final">
   <div class="wrap grid">
     <div>
-      <h2>Готов ли си да получиш 420 л срещу 300?</h2>
+      <h2>Кой пакет е за твоето стопанство?</h2>
       <p class="lead">Остави номер и ти се обаждам лично — с точна сметка за твоите култури и декари.</p>
       <p style="margin-top:18px;color:var(--g100)">Предпочиташ сам: <a href="tel:+359876238623" data-track="click_call_final" style="color:var(--gold2);font-weight:700">+359 876 238 623</a> · <a data-wa data-track="click_whatsapp_final" href="#" style="color:var(--gold2);font-weight:700">WhatsApp</a></p>
     </div>
@@ -630,7 +624,7 @@ footer a{color:var(--g100)}
   <div class="wrap">
     <div><b style="color:#fff">Denny Angelow</b> · Агро консултант · <a href="/">dennyangelow.com</a> · <a href="mailto:support@dennyangelow.com">support@dennyangelow.com</a> · <a href="tel:+359876238623">+359 876 238 623</a> · Пон–Пет 9–17 ч.</div>
     <small>Продуктите Atlas Terra, Atlas Terra AMINO и Atlas Terra NITRO са регистрирани в БАБХ за екологично земеделие и са кандидати за Екосхема №3. Това не е равнозначно на сертификация за биологично производство по Регламент (ЕС) 2018/848. Нормите на приложение са ориентировъчни — следвай етикета. Резултатите от отзивите са индивидуални и не са гаранция.</small>
-    <small>Условия на офертата: за всеки пълни 300 л в поръчката се добавят 120 л подарък в същото съотношение продукти. Цените са тези от магазина за 20 л туба към момента на поръчката. <!-- Добави тук срок/други условия (напр. дали се комбинира с други промоции), ако имаш такива. --></small>
+    <small>Условия на офертата: при поръчка от 100 л до 199 л се добавят 20 л подарък, от 200 л до 299 л – 40 л; за всеки пълни 300 л се добавят 120 л подарък в същото съотношение продукти. Цените са тези от магазина за 20 л туба към момента на поръчката. <!-- Добави тук срок/други условия (напр. дали се комбинира с други промоции), ако имаш такива. --></small>
     <small><a href="/poveritelnost">Поверителност</a> · <a href="/">Към магазина</a></small>
   </div>
 </footer>
@@ -683,7 +677,7 @@ function visitorId(){try{return localStorage.getItem('da_vid')||''}catch(e){retu
 function isInternal(){try{return localStorage.getItem('da_internal')==='1'}catch(e){return false}}
 
 /* — WhatsApp линкове — */
-function waLink(text){return 'https://wa.me/'+CONFIG.WHATSAPP+'?text='+encodeURIComponent(text||'Здравейте! Интересувам се от офертата 300 л + 120 л подарък за Atlas Terra.')}
+function waLink(text){return 'https://wa.me/'+CONFIG.WHATSAPP+'?text='+encodeURIComponent(text||'Здравейте! Интересувам се от офертата за Atlas Terra с литри подарък.')}
 $$('[data-wa]').forEach(function(a){a.href=waLink()});
 
 /* — срок (само ако е зададен) — */
@@ -737,7 +731,7 @@ function post(body){
 function show(id){['stepA','stepB','stepC','stepErr'].forEach(function(s){$('#'+s).hidden=(s!==id)}); var c=$('#leadCard'); var top=c.getBoundingClientRect().top; if((top<0||top>window.innerHeight*.6)&&c.scrollIntoView){c.scrollIntoView({behavior:'smooth',block:'start'})}}
 function fail(name,phone){
   try{localStorage.setItem('oferta_pending',JSON.stringify({name:name,phone:phone,t:Date.now()}))}catch(e){}
-  $('#errWa').href = waLink('Здравейте! Аз съм '+name+', тел. '+phone+'. Искам оферта за 300 л + 120 л подарък Atlas Terra.');
+  $('#errWa').href = waLink('Здравейте! Аз съм '+name+', тел. '+phone+'. Искам оферта за Atlas Terra с литри подарък.');
   track('lead_error'); show('stepErr');
 }
 function success(name){
@@ -780,7 +774,7 @@ function sendDetails(skip){
     step:2,id:lead.id,token:lead.token,
     area_dka:Number($('#b_area').value)||null, crops:vals('b_crops'), products:vals('b_prods'),
     volume:$('#b_vol').value||null, best_time:$('#b_time').value||null, group_order:$('#b_group').checked,
-    email:$('#b_email').value.trim()||null, note:$('#b_note').value.trim()||null, calc:calcState()
+    email:$('#b_email').value.trim()||null, consent:$('#b_consent').checked, note:$('#b_note').value.trim()||null, calc:calc.used?calcState():null
   };
   track('lead_step2',{skipped:!!skip});
   post(body).catch(function(){}).then(function(){ btn.disabled=false; btn.textContent='Изпрати подробностите'; success(lead.name) });
@@ -796,8 +790,9 @@ var DOSE = { // мл/дка за третиране (листно) — от ет
 var calc = {area:500, crop:'cereal', apps:3, variant:'mix'};
 function pricePerL(v){var P=CONFIG.PRICE_PER_L; return v==='mix'?(P.terra+P.amino+P.nitro)/3:P[v]}
 function calcState(){ var d=DOSE[calc.crop]; var mid=(d.lo+d.hi)/2; return {area:calc.area,crop:calc.crop,apps:calc.apps,variant:calc.variant,liters_lo:calc.area*d.lo*calc.apps/1000,liters_hi:calc.area*d.hi*calc.apps/1000,liters_mid:calc.area*mid*calc.apps/1000} }
+function giftFor(b){ return b>=CONFIG.THRESHOLD_L ? Math.floor(b/CONFIG.THRESHOLD_L)*CONFIG.GIFT_L : (b>=200?40:(b>=100?20:0)) }
 function solvePaid(need){ // най-малко платени литри (кратни на туба), за да получиш >= need литра, при +GIFT_L на всеки пълни THRESHOLD_L
-  var T=CONFIG.TUBE_L; for(var b=T;b<=60000;b+=T){ var got=b+Math.floor(b/CONFIG.THRESHOLD_L)*CONFIG.GIFT_L; if(got>=need) return b } return need;
+  var T=CONFIG.TUBE_L; for(var b=T;b<=60000;b+=T){ var got=b+giftFor(b); if(got>=need) return b } return need;
 }
 function renderCalc(){
   var st=calcState(), d=DOSE[calc.crop], P=pricePerL(calc.variant);
@@ -806,8 +801,8 @@ function renderCalc(){
   var need=Math.ceil(st.liters_mid/CONFIG.TUBE_L)*CONFIG.TUBE_L; if(need<CONFIG.TUBE_L) need=CONFIG.TUBE_L;
   $('#o_need').textContent='≈ '+fmt(Math.round(st.liters_lo))+'–'+fmt(Math.round(st.liters_hi))+' л';
   var out=$('#o_body'), h='';
-  if(need>=CONFIG.THRESHOLD_L*0.8 || solvePaid(need)>=CONFIG.THRESHOLD_L){
-    var paid=solvePaid(need), gift=Math.floor(paid/CONFIG.THRESHOLD_L)*CONFIG.GIFT_L, got=paid+gift;
+  if(solvePaid(need)>=100){
+    var paid=solvePaid(need), gift=giftFor(paid), got=paid+gift;
     var cost=paid*P, normal=got*P, perL=cost/got, perDka=perL*((d.lo+d.hi)/2)/1000;
     h+='<div class="row"><span>За да получиш ≈ '+fmt(need)+' л, плащаш</span><b>'+fmt(paid)+' л</b></div>';
     h+='<div class="row"><span>🎁 Подарък</span><b>+'+fmt(gift)+' л</b></div>';
@@ -819,17 +814,24 @@ function renderCalc(){
     else h+='<div class="msg">Съвет: при 300 л платени получаваш 420 л (10,52 €/л средно). Ако ги разпределиш на два сезона или с колеги, излиза най-изгодно.</div>';
     h+='<a class="btn btn-gold btn-block" href="#leadCard" data-track="cta_calc">Искам точна сметка →</a>';
   } else {
-    h+='<div class="msg"><b>Нуждата ти е под прага от 300 л.</b> Не те карам да купуваш повече от нужното. Две честни възможности: <b>обща поръчка с колеги/съседи</b> (общо над 300 л — подаръкът е за всички) или по-малък пакет от магазина.</div>';
+    h+='<div class="msg"><b>Нуждата ти е под прага от 100 л.</b> Не те карам да купуваш повече от нужното. Две честни възможности: <b>обща поръчка с колеги/съседи</b> (общо 100 л или повече — подаръкът се дели) или по-малък пакет от магазина.</div>';
     h+='<a class="btn btn-gold btn-block" href="#leadCard" id="c_group_btn" data-track="cta_calc_group">👥 Искам обща поръчка</a>';
     h+='<a class="btn btn-ghost btn-block" href="/products/atlas-terra" style="margin-top:8px" data-track="cta_calc_shop">Към магазина</a>';
   }
   out.innerHTML=h;
   var gb=$('#c_group_btn'); if(gb) gb.addEventListener('click',function(){ var g=$('#b_group'); if(g) g.checked=true; });
 }
-$('#c_area').addEventListener('input',function(){calc.area=+this.value; renderCalc()});
-$('#c_apps').addEventListener('input',function(){calc.apps=+this.value; renderCalc()});
-function segBind(id,key){ $$('#'+id+' button').forEach(function(b){ b.addEventListener('click',function(){ $$('#'+id+' button').forEach(function(x){x.classList.remove('on')}); b.classList.add('on'); calc[key]=b.getAttribute('data-k'); track('calculator_used'); renderCalc() }) }) }
+$('#c_area').addEventListener('input',function(){calc.used=true; calc.area=+this.value; renderCalc()});
+$('#c_apps').addEventListener('input',function(){calc.used=true; calc.apps=+this.value; renderCalc()});
+function segBind(id,key){ $$('#'+id+' button').forEach(function(b){ b.addEventListener('click',function(){ $$('#'+id+' button').forEach(function(x){x.classList.remove('on')}); b.classList.add('on'); calc.used=true; calc[key]=b.getAttribute('data-k'); track('calculator_used'); renderCalc() }) }) }
 segBind('c_crop','crop'); segBind('c_var','variant'); renderCalc();
+
+/* — избран пакет → попълва литрите във формата — */
+$$('[data-vol]').forEach(function(a){a.addEventListener('click',function(){ $('#b_vol').value=a.getAttribute('data-vol') })});
+
+/* — ?paket=300 от началната страница → избран пакет във формата — */
+var paket=new URLSearchParams(location.search).get('paket');
+if(paket && /^(100|200|300|600)$/.test(paket)) $('#b_vol').value=paket+' л';
 
 /* — проследяване на кликове — */
 document.addEventListener('click',function(e){ var t=e.target.closest&&e.target.closest('[data-track]'); if(t) track(t.getAttribute('data-track')) });

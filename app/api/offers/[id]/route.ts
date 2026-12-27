@@ -3,6 +3,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabase'
 import { isAdminRequest } from '@/lib/admin-guard'
+import { setFollowUp } from '@/lib/offer-queue'
 
 const STATUSES = ['new', 'calling', 'no_answer', 'offer_sent', 'won', 'lost']
 const unauthorized = () => NextResponse.json({ error: 'Неоторизиран достъп' }, { status: 401 })
@@ -30,6 +31,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   }
   const { data, error } = await supabaseAdmin.from('offer_requests').update(upd).eq('id', id).select().single()
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
+  if ('status' in body && !data.is_internal) await setFollowUp(data.phone, data.status)
   return NextResponse.json({ offer: data })
 }
 

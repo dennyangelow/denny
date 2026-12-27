@@ -15,6 +15,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { SafeImg } from '@/components/client/SafeImg'
+import { LargePackages, isLargePackage } from './LargePackages'
 import {
   offersForProduct, offersForHomepage, computeBundleProgress,
   offerRelatedProductIds, selfRewardAvailableQty, bundleProgressIntoCurrentSet,
@@ -538,7 +539,7 @@ export default function OffersShowcase({
         </h3>
       </div>
       <div className="mk-offers-grid">
-        {relevant.map(offer => (
+        {relevant.filter(o => !isLargePackage(o)).map(offer => (
           <OfferPromoCard
             key={offer.id}
             offer={offer}
@@ -551,6 +552,7 @@ export default function OffersShowcase({
           />
         ))}
       </div>
+      <LargePackages offers={relevant.filter(isLargePackage)} products={products} />
     </section>
   )
 }

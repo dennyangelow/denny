@@ -181,6 +181,16 @@ export default function AdminPage() {
     return n
   }, [leads, leadsSeenAt, tab])
 
+  // брой нови заявки от лендинг страниците (червен брояч в менюто)
+  const [newOffers, setNewOffers] = useState(0)
+  useEffect(() => {
+    const load = () => fetch('/api/offers?count_new=1', { cache: 'no-store' })
+      .then(r => r.ok ? r.json() : null).then(d => { if (d) setNewOffers(d.count) }).catch(() => {})
+    load()
+    const t = setInterval(load, 60_000)
+    return () => clearInterval(t)
+  }, [tab])
+
   const handleViewOrder = useCallback((o: Order) => {
     setViewOrder(o)
     setTab('orders')
@@ -206,6 +216,7 @@ export default function AdminPage() {
           setTab={setTab}
           newOrders={stats.newOrders}
           newLeads={newLeads}
+          newOffers={newOffers}
           mobileOpen={mobileOpen}
           setMobileOpen={setMobileOpen}
         />

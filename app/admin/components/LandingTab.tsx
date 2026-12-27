@@ -1,10 +1,10 @@
 'use client'
 // app/admin/components/LandingTab.tsx — v1: лендинг страниците и заявките от тях
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { OffersTab } from './OffersTab'
 
 const PAGES = [
-  { path: '/oferta', title: 'Atlas Terra: плащаш 300 л, получаваш 420 л' },
+  { path: '/oferta', title: 'Atlas Terra: 100+20, 200+40, 300+120, 600+240 л' },
 ]
 
 const btn: React.CSSProperties = {
@@ -14,6 +14,14 @@ const btn: React.CSSProperties = {
 
 export function LandingTab() {
   const [copied, setCopied] = useState('')
+  const [stats, setStats] = useState<{ source: string; visitors: number; requests: number; won: number; value: number }[] | null>(null)
+  const [failed, setFailed] = useState(false)
+
+  useEffect(() => {
+    fetch('/api/offers?stats=1', { cache: 'no-store' })
+      .then(r => { if (!r.ok) throw new Error(); return r.json() })
+      .then(d => setStats(d.stats)).catch(() => setFailed(true))
+  }, [])
 
   const copy = async (path: string) => {
     try {
@@ -37,6 +45,19 @@ export function LandingTab() {
             <button onClick={() => copy(p.path)} style={btn}>{copied === p.path ? '✓ Копиран' : 'Копирай линка'}</button>
           </div>
         ))}
+        <div style={{ background: '#fff', border: '1px solid #e5e7eb', borderRadius: 12, padding: 14, marginTop: 10, overflowX: 'auto' }}>
+          <b>📊 Последните 30 дни по източник</b>
+          {failed ? <p style={{ color: '#b91c1c', fontSize: 13 }}>Статистиката не се зареди.</p>
+            : !stats ? <p style={{ fontSize: 13 }}>Зарежда…</p>
+            : !stats.length ? <p style={{ fontSize: 13, color: '#6b7280' }}>Още няма истински посещения.</p>
+            : <table style={{ width: '100%', fontSize: 13, textAlign: 'left', marginTop: 8 }}>
+                <thead><tr><th>Източник</th><th>Посетители</th><th>Заявки</th><th>Заявки %</th><th>Спечелени</th><th>Сума</th></tr></thead>
+                <tbody>{stats.map(s => (
+                  <tr key={s.source}><td>{s.source}</td><td>{s.visitors}</td><td>{s.requests}</td>
+                    <td>{s.visitors ? `${Math.round(100 * s.requests / s.visitors)}%` : '—'}</td><td>{s.won}</td><td>{s.value.toFixed(2)} €</td></tr>
+                ))}</tbody>
+              </table>}
+        </div>
       </div>
       <OffersTab />
     </div>

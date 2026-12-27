@@ -162,6 +162,7 @@ import type {
   BundleRequirement, UpsellOffer, MarketingSettings,
   OfferVariantLike as ProductVariant,
 } from '@/lib/offers'
+import { withoutSuperseded } from '@/lib/offers'
 import {
   requirementsMet, offerMatches, isSelfRewardBundle, reciprocalOfferLoses,
   computeBundleProgress, bundleHasProgress, offerIsSelfRewardAtOfferLevel,
@@ -897,7 +898,7 @@ function OfferCard({ offer, products, onAddToCart, fmt, cartItems }: {
   //    (важно за bundle подаръци, където офертният продукт може да е СЪЩИЯТ като изискването, напр. +1×20л подарък)
   //    За "избери сам" — наградата е "взета", ако тази оферта вече е добавила КАКЪВТО И ДА Е избран артикул.
   const alreadyInCart = isChoice
-    ? cartItems.some(i => i.fromOffer && i.offerId === offer.id)
+    ? cartItems.some(i => i.fromOffer && i.offerId === offer.id) && !(offer.type === 'bundle' && selfRewardAvailableQty(offer, cartItems) > 0)
     : !!variant && (isSelfRewardBundle(offer, variant.id)
         ? cartItems.some(i => i.variantId === variant.id && i.fromOffer && i.offerId === offer.id)
         : cartItems.some(i => i.variantId === variant.id))
@@ -939,23 +940,30 @@ function OfferCard({ offer, products, onAddToCart, fmt, cartItems }: {
     setJustAdded(true); setTimeout(() => setJustAdded(false), 1800)
   }
 
-  if (wasAdded && alreadyInCart) return null
+  useEffect(() => {
+    if (offer.type === 'bundle' && isChoice && chosenProductId) { handleAdd(); setChosenProductId('') }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chosenProductId])
+
+  if (wasAdded && alreadyInCart && !(offer.type === 'bundle' && selfRewardAvailableQty(offer, cartItems) > 0)) return null
+
+  const isGift = offer.type === 'bundle' && isChoice
 
   const choiceCandidates = isChoice ? (offer.reward_choice_product_ids || []).map(pid => products.find(p => p.id === pid)).filter((p): p is AtlasProduct => !!p) : []
 
   return (
-    <div className="offer-card-wrap" style={{ background: '#fff', border: `1.5px solid ${meta.color}22`, borderLeft: `3px solid ${meta.color}`, borderRadius: 11, display: 'flex', gap: 9, alignItems: 'center', flexWrap: 'wrap' as const }}>
-      <div style={{ width: 44, height: 44, borderRadius: 10, flexShrink: 0, overflow: 'hidden', background: `${meta.color}0d`, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 22, border: `1px solid ${meta.color}20` }}>
+    <div className="offer-card-wrap" style={{ background: '#fff', border: `1.5px solid ${meta.color}22`, borderLeft: `3px solid ${meta.color}`, borderRadius: 11, display: 'flex', gap: 9, alignItems: 'center', flexWrap: 'wrap' as const , ...(isGift ? { background: '#fff7ed', border: '2px solid #fb923c', borderRadius: 12, padding: '6px 4px' } : {}) }}>
+      <div style={{ width: 44, height: 44, borderRadius: 10, flexShrink: 0, overflow: 'hidden', background: `${meta.color}0d`, display: isGift ? 'none' : 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 22, border: `1px solid ${meta.color}20` }}>
         {imgSrc ? <img src={imgSrc} alt="" style={{ width: '100%', height: '100%', objectFit: 'contain', padding: 2 }} /> : <span>{offer.emoji || meta.icon}</span>}
       </div>
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ fontSize: 12, fontWeight: 800, color: '#0f172a', lineHeight: 1.25, marginBottom: 1 }}>
-          {offer.title}
-          <span className="offer-desc-inline" style={{ fontSize: 10.5, color: '#64748b', fontWeight: 500, marginLeft: 4 }}>{offer.description}</span>
+          {isGift ? <span style={{ fontSize: 13, color: '#c2410c' }}>🎁 Избери подарък туба</span> : offer.title}
+          <span hidden={isGift} className="offer-desc-inline" style={{ fontSize: 10.5, color: '#64748b', fontWeight: 500, marginLeft: 4 }}>{offer.description}</span>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' as const }}>
           {product && variant && <span style={{ fontSize: 10, color: '#94a3b8', fontWeight: 600 }}>{product.name} · {variant.label}</span>}
-          {isChoice && !product && <span style={{ fontSize: 10, color: '#94a3b8', fontWeight: 600 }}>Избери подарък отдолу ↓</span>}
+          {isChoice && !product && <span style={{ fontSize: 10, color: '#94a3b8', fontWeight: 600 }}>{isGift ? '' : 'Избери подарък отдолу ↓'}</span>}
           {variant && <>
             <span style={{ fontSize: 12.5, fontWeight: 900, color: meta.color }}>{discountedPrice <= 0 ? 'БЕЗПЛАТНО' : fmt(discountedPrice)}</span>
             {showOld && <span style={{ fontSize: 10, color: '#9ca3af', textDecoration: 'line-through' }}>{fmt(oldPrice)}</span>}
@@ -968,7 +976,7 @@ function OfferCard({ offer, products, onAddToCart, fmt, cartItems }: {
         </div>
         {/* ✅ "Избери сам" — бутони с кандидат-продукти, показват се докато наградата не е взета */}
         {isChoice && !alreadyInCart && choiceCandidates.length > 0 && (
-          <div style={{ display: 'flex', flexWrap: 'wrap' as const, gap: 5, marginTop: 6 }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap' as const, gap: 5, marginTop: 6, ...(isGift ? { flexWrap: 'nowrap' as const, gap: 6 } : {}) }}>
             {choiceCandidates.map(p => {
               const selected = chosenProductId === p.id
               return (
@@ -978,16 +986,17 @@ function OfferCard({ offer, products, onAddToCart, fmt, cartItems }: {
                     border: selected ? `1.5px solid ${meta.color}` : '1.5px solid #e2e8f0',
                     background: selected ? `${meta.color}14` : '#fff',
                     fontSize: 10.5, fontWeight: 700, color: selected ? meta.color : '#475569',
+                    ...(isGift ? { flex: 1, padding: '7px 4px', fontSize: 11.5, background: selected ? '#ffedd5' : '#fff', border: selected ? '2px solid #ea580c' : '1.5px solid #fed7aa' } : {}),
                     cursor: 'pointer', fontFamily: 'inherit',
                   }}>
-                  {selected ? '✓ ' : ''}{p.emoji}{p.name}
+                  {selected ? '✓ ' : ''}{p.emoji} {p.name.split(' — ')[0].replace('Atlas Terra ', '') || p.name}
                 </button>
               )
             })}
           </div>
         )}
       </div>
-      <div style={{ flexShrink: 0, alignSelf: 'center', minWidth: 64, paddingRight: 8 }}>
+      <div style={{ flexShrink: 0, alignSelf: 'center', minWidth: 64, paddingRight: 8, ...(isGift ? { display: 'none' } : {}) }}>
         {justAdded ? (
           <div style={{ fontSize: 10.5, fontWeight: 800, color: '#059669', background: '#f0fdf4', border: '1.5px solid #bbf7d0', borderRadius: 8, padding: '5px 8px', textAlign: 'center' as const }}>✓ Добавен</div>
         ) : (
@@ -1026,7 +1035,7 @@ function BundleProgressCard({ offer, products, cartItems }: {
     const pct = Math.min(100, Math.round((into.have / into.need) * 100))
     const req = offer.bundle_requirements?.[0]
     const names = (req?.product_ids || [])
-      .map(id => products.find(p => p.id === id)?.name)
+      .map(id => products.find(p => p.id === id)?.name?.split(' — ')[0])
       .filter((n): n is string => !!n)
       .map(shortProductLabel)
     const sizeLiters = req?.size_liters || 0
@@ -1106,7 +1115,7 @@ function BundleProgressCard({ offer, products, cartItems }: {
 
   let label: string
   if (primary.req.product_ids && primary.req.product_ids.length > 0) {
-    const names = primary.req.product_ids.map(id => products.find(p => p.id === id)?.name).filter(Boolean)
+    const names = primary.req.product_ids.map(id => products.find(p => p.id === id)?.name?.split(' — ')[0]).filter(Boolean)
     label = `${primary.req.size_liters ? primary.req.size_liters + 'л туби' : 'бройки'}${names.length ? ' от ' + names.join(' / ') : ''} (в каквато и да е комбинация)`
   } else {
     const p = products.find(pp => pp.id === primary.req.product_id)
@@ -1259,10 +1268,10 @@ function CartItemRow({ item, onUpdateQty, onRemove, fmt, isActiveTrigger }: {
   return (
     <div style={{ display: 'flex', gap: 12, padding: '13px 0', borderBottom: '1px solid #f1f5f9', alignItems: 'center' }}>
       <div style={{ width: 58, height: 58, flexShrink: 0, borderRadius: 13, overflow: 'hidden', background: 'linear-gradient(135deg,#f0fdf4,#dcfce7)', display: 'flex', alignItems: 'center', justifyContent: 'center', border: '1px solid #e2e8f0' }}>
-        {item.img ? <img src={item.img} alt={item.productName} style={{ width: '100%', height: '100%', objectFit: 'contain' }} /> : <span style={{ fontSize: 26 }}>{item.emoji}</span>}
+        {item.img ? <img src={item.img} alt={item.productName.split(' — ')[0]} style={{ width: '100%', height: '100%', objectFit: 'contain' }} /> : <span style={{ fontSize: 26 }}>{item.emoji}</span>}
       </div>
       <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ fontSize: 13.5, fontWeight: 700, color: '#0f172a', marginBottom: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' as const }}>{item.productName}</div>
+        <div style={{ fontSize: 13.5, fontWeight: 700, color: '#0f172a', marginBottom: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' as const }}>{item.productName.split(' — ')[0]}</div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 5, marginBottom: 3, flexWrap: 'wrap' as const }}>
           <span style={{ fontSize: 11.5, color: '#94a3b8', fontWeight: 500 }}>{item.variantLabel}</span>
           {item.fromOffer && (item.price <= 0
@@ -1326,7 +1335,9 @@ function OffersGroup({ upsellOffers, crossSellOffers, products, onAddToCart, fmt
       return selfRewardAvailableQty(offer, cartItems) > 0
     }
     if (offer.reward_choice_product_ids?.length) {
-      return !cartItems.some(i => i.fromOffer && i.offerId === offer.id)
+      return offer.type === 'bundle'
+        ? selfRewardAvailableQty(offer, cartItems) > 0 || !cartItems.some(i => i.fromOffer && i.offerId === offer.id)
+        : !cartItems.some(i => i.fromOffer && i.offerId === offer.id)
     }
     const product = products.find(p => p.id === offer.offer_product_id)
     const variant  = product?.variants?.find(v => offer.offer_variant_id ? v.id === offer.offer_variant_id : v.active !== false)
@@ -1648,7 +1659,7 @@ function CartDrawer({
   const bundleOffers: UpsellOffer[]    = ms?.cross_sell_enabled ? ms.offers.filter(o => o.type === 'bundle'       && offerMatches(o, items, subtotal)) : []
   // ✅ Bundle-и, чиито условия още НЕ са напълно изпълнени, но клиентът вече е започнал
   // (напр. има 2 от 5 нужни 20л туби) — показваме прогрес банер, не пълната оферта.
-  const bundleProgressOffers: UpsellOffer[] = ms?.cross_sell_enabled
+  const allProgressOffers: UpsellOffer[] = ms?.cross_sell_enabled
     ? ms.offers.filter(o => {
         if (o.type !== 'bundle' || !o.active || o.trigger_type !== 'bundle_requirements') return false
         if (o.reward_mode === 'proportional') {
@@ -1664,6 +1675,24 @@ function CartDrawer({
         return !offerMatches(o, items, subtotal) && bundleHasProgress(o, items)
       })
     : []
+
+  // ✅ Една подкана на разфасовка — само за най-близкия следващ праг (100л, после 300л).
+  const missingFor = (o: UpsellOffer) => {
+    const r = o.bundle_requirements?.[0]
+    if (!r) return Infinity
+    const have = items.filter(i => !i.fromOffer && !!r.product_ids?.includes(i.productId) && Number(i.size_liters) === Number(r.size_liters))
+      .reduce((s, i) => s + i.qty, 0)
+    return (o.reward_mode === 'proportional' ? (Math.floor(have / r.qty) + 1) * r.qty : r.qty) - have
+  }
+  const bundleProgressOffers = allProgressOffers.filter(o => {
+    const size = o.bundle_requirements?.[0]?.size_liters
+    if (!size) return true
+    const unclaimed = bundleOffers.some(b => b.reward_mode !== 'proportional' && !!b.reward_choice_product_ids?.length &&
+      b.bundle_requirements?.[0]?.size_liters === size && selfRewardAvailableQty(b, items) > 0)
+    if (unclaimed) return false
+    const same = allProgressOffers.filter(x => x.bundle_requirements?.[0]?.size_liters === size)
+    return same.sort((x, y) => missingFor(x) - missingFor(y))[0].id === o.id
+  })
 
   // ✅ Ако cross-sell И bundle (или два bundle-а) съвпаднат едновременно и предлагат ЕДИН И СЪЩ
   //    продукт+вариант като награда, показваме само тази с най-висок приоритет — приоритетът е
@@ -2093,10 +2122,8 @@ function CartDrawer({
               ) : items.map(item => (
                 <CartItemRow key={lineKey(item)} item={item} onUpdateQty={onUpdateQty} onRemove={onRemove} fmt={fmt} isActiveTrigger={activeTriggerVariantIds.has(item.variantId)} />
               ))}
-            </div>
-
-            {items.length > 0 && (
-              <div className="cart-footer">
+              {items.length > 0 && (
+                <div style={{ marginTop: 12 }}>
                 {/* Upsell + Cross-sell */}
                 {bundleProgressOffers.length > 0 && (
                   <div style={{ marginBottom: 6, display: 'flex', flexDirection: 'column' as const, gap: 6 }}>
@@ -2139,6 +2166,12 @@ function CartDrawer({
                   </div>
                 </div>
 
+                </div>
+              )}
+            </div>
+
+            {items.length > 0 && (
+              <div className="cart-footer">
                 <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 13, fontSize: 21, fontWeight: 900, color: '#0f172a', letterSpacing: '-.02em' }}>
                   <span>Общо</span>
                   <div style={{ textAlign: 'right' as const }}>
@@ -2490,7 +2523,8 @@ function CartDrawer({
 export function CartSystem({ atlasProducts, shippingPrice, freeShippingAbove, siteEmail, sitePhone, currencySymbol, hideProductGrid, initialMarketingSettings }: Props) {
   const [cartItems, setCartItems]     = useState<CartItem[]>([])
   const [drawerOpen, setDrawerOpen]   = useState(false)
-  const [marketingSettings, setMarketingSettings] = useState<MarketingSettings | null>(initialMarketingSettings ?? null)
+  const [rawMarketingSettings, setMarketingSettings] = useState<MarketingSettings | null>(initialMarketingSettings ?? null)
+  const marketingSettings = useMemo(() => withoutSuperseded(rawMarketingSettings, cartItems), [rawMarketingSettings, cartItems])
   const [hydrated, setHydrated]       = useState(false)
 
   useEffect(() => {
@@ -2573,8 +2607,22 @@ export function CartSystem({ atlasProducts, shippingPrice, freeShippingAbove, si
 
     setCartItems(prev => {
       let changed = false
+      // колко безплатни туби позволява всяка оферта според ПЛАТЕНИТЕ
+      const left = new Map<string, number>()
+      const paid = prev.filter(i => !(i.fromOffer && i.price <= 0))
       const next = prev.map(item => {
         if (!item.offerId) return item
+        const gift = marketingSettings.offers.find(o => o.id === item.offerId)
+        // подарък от пакет: премахва се (не става платен), ако вече не се полага, и се намалява до полагаемото
+        if (gift?.type === 'bundle' && item.fromOffer && item.price <= 0) {
+          if (!left.has(gift.id)) left.set(gift.id, gift.active && offerMatches(gift, paid, 0) ? selfRewardAvailableQty(gift, paid) : 0)
+          const qty = Math.min(item.qty, left.get(gift.id) as number)
+          left.set(gift.id, (left.get(gift.id) as number) - qty)
+          if (qty === item.qty) return item
+          changed = true
+          return { ...item, qty }
+        }
+
         const offer = marketingSettings.offers.find(o => o.id === item.offerId)
         // Ако офертата е изтрита/деактивирана — връщаме нормална цена
         if (!offer || !offer.active) {
@@ -2602,6 +2650,8 @@ export function CartSystem({ atlasProducts, shippingPrice, freeShippingAbove, si
         }
         return item
       })
+      // редове с 0 бройки (отнет подарък) се махат
+      for (let i = next.length - 1; i >= 0; i--) if (next[i].qty <= 0) next.splice(i, 1)
       if (!changed) return prev
       // ✅ Ако reverted-ия ред вече съвпада по lineKey с друг съществуващ ред
       // (напр. подарък-ред се връща на нормална цена, а вече имаше отделен обикновен

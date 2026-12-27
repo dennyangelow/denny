@@ -23,11 +23,12 @@ interface Props {
   setTab: (t: TabId) => void
   newOrders: number
   newLeads?: number
+  newOffers?: number
   mobileOpen: boolean
   setMobileOpen: (v: boolean) => void
 }
 
-export function Sidebar({ tab, setTab, newOrders, newLeads = 0, mobileOpen, setMobileOpen }: Props) {
+export function Sidebar({ tab, setTab, newOrders, newLeads = 0, newOffers = 0, mobileOpen, setMobileOpen }: Props) {
   const handleLogout = async () => {
     await fetch('/api/admin/auth', { method: 'DELETE' })
     window.location.href = '/admin/login'
@@ -93,6 +94,9 @@ export function Sidebar({ tab, setTab, newOrders, newLeads = 0, mobileOpen, setM
               )}
               {item.id === 'leads' && newLeads > 0 && (
                 <span className="nav-badge nav-badge--green">{newLeads > 99 ? '99+' : newLeads}</span>
+              )}
+              {item.id === 'landing' && newOffers > 0 && (
+                <span className="nav-badge">{newOffers}</span>
               )}
               {/* Маркетинг таб — показва брой активни оферти */}
               {item.id === 'marketing' && (

@@ -16,6 +16,9 @@ import { supabaseAdmin } from '@/lib/supabase'
 import { rateLimit, getIP } from '@/lib/rate-limit'
 import { sendEmail } from '@/lib/mailer'
 import { isAdminRequest } from '@/lib/admin-guard'
+import { withHistory } from '@/lib/offer-history'
+import { offerStats } from '@/lib/offer-stats'
+import { addToCallQueue } from '@/lib/offer-queue'
 
 const BOT_UA    = /bot|crawler|spider|headless|lighthouse|pagespeed|python-requests|axios|node-fetch|go-http|curl\//i
 const LOCAL_IPS = new Set(['::1', '127.0.0.1', '::ffff:127.0.0.1'])
@@ -133,6 +136,7 @@ export async function POST(req: NextRequest) {
       }
 
       if (!isInternal) {
+        await addToCallQueue(phone, name)
         await notify('🔔 Нова заявка за оферта Atlas Terra', [
           ['Име', name], ['Телефон', phone],
           ['Източник', [attr.utm_source, attr.utm_campaign].filter(Boolean).join(' / ') || clip(body.source, 40) || ''],
@@ -168,6 +172,16 @@ export async function POST(req: NextRequest) {
       const { error } = await supabaseAdmin.from('offer_requests').update(upd).eq('id', id)
       if (error) { console.error('[offers POST step2]', error.message); return NextResponse.json({ error: 'Грешка при запис' }, { status: 500 }) }
 
+      // имейл с изрично съгласие → в контактите (без да връщаме отписани и без да презаписваме)
+      if (!row.is_internal && upd.email && body.consent === true) {
+        const now = new Date().toISOString()
+        const { error: leadErr } = await supabaseAdmin.from('leads').upsert(
+          { email: upd.email, name: row.name, phone: row.phone, source: 'oferta', subscribed: true, consent_at: now, consent_source: 'oferta' },
+          { onConflict: 'email', ignoreDuplicates: true })
+        if (leadErr) console.error('[offers] lead:', leadErr.message)
+        else await supabaseAdmin.from('leads').update({ consent_at: now, consent_source: 'oferta' }).eq('email', upd.email as string).eq('subscribed', true)
+      }
+
       const hasDetails = upd.area_dka || (upd.crops as string[]).length || (upd.products as string[]).length || upd.volume || upd.note
       if (!row.is_internal && hasDetails) {
         await notify('📝 Допълнени данни към заявка', [
@@ -191,6 +205,20 @@ export async function POST(req: NextRequest) {
 export async function GET(req: NextRequest) {
   if (!(await isAdminRequest(req))) return NextResponse.json({ error: 'Неоторизиран достъп' }, { status: 401 })
   const sp = new URL(req.url).searchParams
+  if (sp.get('stats') === '1') {
+    try {
+      return NextResponse.json({ stats: await offerStats() }, { headers: { 'Cache-Control': 'no-store' } })
+    } catch (e) {
+      console.error('[offers stats]', e)
+      return NextResponse.json({ error: 'Статистиката не може да се изчисли' }, { status: 500 })
+    }
+  }
+  if (sp.get('count_new') === '1') {
+    const { count, error: cErr } = await supabaseAdmin.from('offer_requests')
+      .select('id', { count: 'exact', head: true }).eq('status', 'new').eq('is_internal', false)
+    if (cErr) return NextResponse.json({ error: cErr.message }, { status: 500 })
+    return NextResponse.json({ count: count || 0 }, { headers: { 'Cache-Control': 'no-store' } })
+  }
   const status = sp.get('status')
   const includeInternal = sp.get('includeInternal') === '1'
   const limit = Math.min(Math.max(parseInt(sp.get('limit') || '300', 10) || 300, 1), 500)
@@ -210,5 +238,5 @@ export async function GET(req: NextRequest) {
     counts.all++; counts[r.status] = (counts[r.status] || 0) + 1
     if (r.status === 'won' && r.order_value) wonValue += Number(r.order_value)
   }
-  return NextResponse.json({ offers: data || [], counts, wonValue }, { headers: { 'Cache-Control': 'no-store' } })
+  return NextResponse.json({ offers: await withHistory(data || []), counts, wonValue }, { headers: { 'Cache-Control': 'no-store' } })
 }

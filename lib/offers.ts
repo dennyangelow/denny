@@ -77,8 +77,12 @@ export interface OfferCartItemLike {
 }
 
 // ─── Основни правила за match-ване на тригер ───────────────────────────────────
+// Безплатните туби НИКОГА не се броят към праговете — иначе подарък от 100л „помага“ за 300л.
+const paidOnly = <T extends OfferCartItemLike>(items: T[]) => items.filter(i => !(i.fromOffer && i.price <= 0))
+
 export function requirementsMet(reqs: BundleRequirement[] | undefined, items: OfferCartItemLike[]): boolean {
   if (!reqs || reqs.length === 0) return false
+  items = paidOnly(items)
   return reqs.every(r => {
     const have = r.product_ids && r.product_ids.length > 0
       ? items
@@ -146,6 +150,7 @@ export function reciprocalOfferLoses(offer: UpsellOffer, allOffers: UpsellOffer[
 export function computeBundleProgress(
   offer: UpsellOffer, items: OfferCartItemLike[]
 ): { req: BundleRequirement; have: number; need: number }[] {
+  items = paidOnly(items)
   return (offer.bundle_requirements || []).map(r => {
     const have = r.product_ids && r.product_ids.length > 0
       ? items.filter(i => r.product_ids!.includes(i.productId) && (!r.size_liters || Number(i.size_liters) === Number(r.size_liters))).reduce((s, i) => s + i.qty, 0)
@@ -371,4 +376,27 @@ export function computeProportionalRewardSplit(
     result.set(order[i].pid, (result.get(order[i].pid) || 0) + 1)
   }
   return pool.map(pid => ({ product_id: pid, qty: result.get(pid) || 0 })).filter(r => r.qty > 0)
+}
+
+// ─── Без двоен подарък ─────────────────────────────────────────────────────────
+// Когато платените бройки стигат голям повтарящ се пакет (напр. 15×20л), по-малкият
+// пакет върху същите продукти и разфасовка (напр. 5×20л → +1) се изключва.
+export function withoutSuperseded(ms: MarketingSettings | null, items: OfferCartItemLike[]): MarketingSettings | null {
+  if (!ms) return ms
+  const paid = items.filter(i => !i.fromOffer)
+  const big = ms.offers.filter(o => o.active && o.type === 'bundle' && o.reward_mode === 'proportional' && requirementsMet(o.bundle_requirements, paid))
+  if (!big.length) return ms
+  return {
+    ...ms,
+    offers: ms.offers.map(o => {
+      const r = o.bundle_requirements?.[0]
+      if (o.type !== 'bundle' || o.reward_mode === 'proportional' || !r) return o
+      const covered = big.some(b => {
+        const br = b.bundle_requirements?.[0]
+        return !!br && br.size_liters === r.size_liters && br.qty > r.qty &&
+          !!r.product_ids?.some(id => br.product_ids?.includes(id))
+      })
+      return covered ? { ...o, active: false } : o
+    }),
+  }
 }

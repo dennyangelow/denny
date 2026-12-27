@@ -8,6 +8,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 
 interface Offer {
+  history?: { orders: number; spent: number; last: string | null; products: string[]; lead: boolean }
   id: string; created_at: string; name: string; phone: string; email: string | null
   area_dka: number | null; crops: string[]; products: string[]; volume: string | null; best_time: string | null
   group_order: boolean; note: string | null; calc: any; stage: number
@@ -82,7 +83,7 @@ function OfferRow({ o, onChanged }: { o: Offer; onChanged: (n: Offer) => void })
       const r = await fetch(`/api/offers/${o.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
       const d = await r.json()
       if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`)
-      onChanged(d.offer)
+      onChanged({ ...d.offer, history: o.history })
     } catch (e: any) { alert(e.message) } finally { setBusy(false) }
   }
   const copy = async () => { try { await navigator.clipboard.writeText(script(o)); setCopied(true); setTimeout(() => setCopied(false), 1800) } catch { /* няма clipboard */ } }
@@ -100,6 +101,14 @@ function OfferRow({ o, onChanged }: { o: Offer; onChanged: (n: Offer) => void })
         <a href={`tel:${tel}`} style={{ ...btn, background: '#1b4332', color: '#fff', borderColor: '#1b4332', textDecoration: 'none' }}>📞 {o.phone}</a>
         <a href={`https://wa.me/${tel.replace('+', '')}`} target="_blank" rel="noopener noreferrer" style={{ ...btn, textDecoration: 'none', color: '#15803d' }}>💬 WhatsApp</a>
       </div>
+
+      {o.history && (
+        <div style={{ marginTop: 8, fontSize: 13, padding: '8px 10px', borderRadius: 8, background: o.history.orders ? '#ecfdf5' : '#f3f4f6', color: '#374151' }}>
+          {o.history.orders
+            ? <><b>✅ Купувал: {o.history.orders} {o.history.orders === 1 ? 'поръчка' : 'поръчки'} · {eur(o.history.spent)} доставени</b> · последна {new Date(o.history.last as string).toLocaleDateString('bg-BG')}<div>{o.history.products.join(', ')}</div></>
+            : <b>🆕 Няма поръчки с този телефон{o.history.lead ? ' · свалял е наръчник' : ''}</b>}
+        </div>
+      )}
 
       {open && (
         <div style={{ marginTop: 12, display: 'grid', gap: 10 }}>
@@ -167,10 +176,15 @@ export function OffersTab() {
     setOffers(p => p.map(x => (x.id === n.id ? n : x))); load()
   }
 
+  // приоритет: чакащите нови → купували преди → повече декари → по-скорошни
   const shown = useMemo(() => offers.filter(o =>
     (filter === 'all' || o.status === filter) &&
     (!q.trim() || (o.name + ' ' + o.phone + ' ' + (o.crops || []).join(' ')).toLowerCase().includes(q.trim().toLowerCase()))
-  ), [offers, filter, q])
+  ).sort((a, b) =>
+    Number(b.status === 'new') - Number(a.status === 'new') ||
+    Number(!!b.history?.orders) - Number(!!a.history?.orders) ||
+    Number(b.area_dka || 0) - Number(a.area_dka || 0) ||
+    b.created_at.localeCompare(a.created_at)), [offers, filter, q])
 
   const today = offers.filter(o => new Date(o.created_at).toDateString() === new Date().toDateString()).length
   const called = (counts.all || 0) - (counts.new || 0)
