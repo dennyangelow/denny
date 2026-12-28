@@ -1,5 +1,10 @@
 'use client'
-// app/admin/components/EmailTemplatesTab.tsx — v7
+// app/admin/components/EmailTemplatesTab.tsx — v8
+//
+// ПОПРАВКИ v8:
+//   ✅ key={editing.key} на TemplateEditor — преди при "Редактирай" на друг темплейт,
+//      докато редакторът е отворен, оставаха старите тема/съдържание и "Запази"
+//      ги записваше върху новоизбрания темплейт.
 //
 // ПОПРАВКИ v7 (спрямо v6):
 //   ✅ Познатите темплейти от lib/email-template-keys.ts, които още нямат ред в
@@ -533,6 +538,7 @@ export function EmailTemplatesTab() {
 
       {editing && !creatingNew && (
         <TemplateEditor
+          key={editing.key}
           row={editing}
           isNew={false}
           onCancel={() => setEditing(null)}

@@ -1,4 +1,7 @@
-// app/api/leads/broadcast/route.ts — v6
+// app/api/leads/broadcast/route.ts — v7
+// ✅ v7: праща САМО на абонирани със записано съгласие (consent_at), независимо какво
+//    подаде клиентът. List-Unsubscribe хедър. Пълните кампании идват на по-късен етап.
+//
 //
 // ПОПРАВКИ v6: изисква админ и тук (defense-in-depth) — иначе ендпойнтът, който праща имейл до ВСИЧКИ
 //   абонати, разчита само на middleware. Други промени няма.
@@ -125,7 +128,7 @@ export async function POST(req: NextRequest) {
   }
   let payload: any
   try { payload = await req.json() } catch { payload = null }
-  const { subject, body, tags, onlySubscribed = true } = payload || {}
+  const { subject, body, tags } = payload || {}
   const offset = Number.isInteger(payload?.offset) && payload.offset > 0 ? payload.offset : 0
   if (typeof subject !== 'string' || typeof body !== 'string' || !subject.trim() || !body.trim()) {
     return NextResponse.json({ error: 'Темата и съдържанието са задължителни' }, { status: 400 })
@@ -144,7 +147,7 @@ export async function POST(req: NextRequest) {
 
   try {
     let query = supabaseAdmin.from('leads').select('email, name', { count: 'exact' })
-    if (onlySubscribed) query = query.eq('subscribed', true)
+    query = query.eq('subscribed', true).not('consent_at', 'is', null)
     if (Array.isArray(tags) && tags.length > 0) query = query.overlaps('tags', tags)
 
     const { data: leads, count, error } = await query.order('email', { ascending: true }).range(offset, offset + CHUNK - 1)
@@ -172,6 +175,7 @@ export async function POST(req: NextRequest) {
           await sendEmail({
             to:      lead.email,
             subject,
+            unsubscribeEmail: lead.email,
             html: `
               <div style="font-family:sans-serif;max-width:600px;margin:0 auto;color:#1a1a1a">
                 ${personalBody.replace(/\n/g, '<br>')}

@@ -1,47 +1,79 @@
-// lib/mailer.ts — единна точка за изпращане на имейли в целия проект — v3
+// lib/mailer.ts — единна точка за изпращане на имейли в целия проект — v4
 //
-// ✅ v3: sendEmail() вече връща { messageId } (от sendViaSES() v4) — нужно
-//    на lib/automations.ts, за да го запише в email_logs.ses_message_id
-//    (виж бележката в lib/ses.ts v4 и app/api/webhooks/ses/route.ts v3).
-//    Никой съществуващ caller не четеше предишния връщан обект, затова
-//    промяната на формата е безопасна.
+// ✅ v4: два доставчика — Brevo и Amazon SES. Активният се чете от
+//    settings.email_provider ('brevo' | 'ses'; липсва → 'ses', т.е. както досега).
+//    Сменя се от Настройки → карта "Доставчик на имейли".
+// ✅ v4: unsubscribeEmail → List-Unsubscribe хедър с отписване с един клик
+//    (само през Brevo). Подавай го за маркетинг писма, НЕ за потвърждения на поръчки.
 //
-// ✅ v2: подателят и Reply-To вече идват от lib/email-settings.ts (settings
-//    таблицата, редактируема от Настройки → ✉️ Email настройки), вместо от
-//    хардкоднат низ тук. Преди тези полета в админ панела съществуваха, но
-//    не влияеха на нищо реално — sendEmail() винаги пращаше от
-//    'Denny Angelow <support@dennyangelow.com>' без значение какво пише
-//    администраторът в Настройки.
-//    `from` параметърът (ако е подаден изрично от caller-а — виж
-//    app/api/orders/[id]/route.ts tracking имейла) продължава да печели,
-//    непроменено поведение за местата, които вече го задават сами.
-//
-// Всеки route.ts, който трябва да прати имейл, минава ЕДИНСТВЕНО през
-// sendEmail() тук — никога директно през SES/Resend SDK. Това прави
-// смяната или добавянето на провайдър в бъдеще (напр. Resend отгоре)
-// въпрос на редактиране само на този файл, не на всеки route.
+// Всеки route, който праща имейл, минава ЕДИНСТВЕНО през sendEmail().
 
-import { sendViaSES, type SESSendResult } from '@/lib/ses'
-import { buildFromHeader, getEmailSettings } from '@/lib/email-settings'
+import { sendViaSES, htmlToText, type SESSendResult } from '@/lib/ses'
+import { sendViaBrevo } from '@/lib/brevo'
+import { getEmailSettings } from '@/lib/email-settings'
+import { createUnsubscribeToken } from '@/lib/unsubscribe-token'
+import { supabaseAdmin } from '@/lib/supabase'
+
+export type EmailProvider = 'brevo' | 'ses'
 
 export interface SendEmailParams {
   to:      string
   from?:   string
   subject: string
   html:    string
+  unsubscribeEmail?: string
+  provider?: EmailProvider   // само за тестовия бутон
 }
 
-export async function sendEmail({ to, from, subject, html }: SendEmailParams): Promise<SESSendResult> {
-  const [resolvedFrom, settings] = await Promise.all([
-    from ? Promise.resolve(from) : buildFromHeader(),
+export async function getEmailProvider(): Promise<EmailProvider> {
+  const { data, error } = await supabaseAdmin
+    .from('settings').select('value').eq('key', 'email_provider').maybeSingle()
+  if (error) console.error('[mailer] не мога да прочета email_provider:', error.message)
+  return data?.value === 'brevo' ? 'brevo' : 'ses'
+}
+
+/** "Име <имейл>" → { name, email } */
+function parseFrom(from: string): { name: string; email: string } {
+  const m = from.match(/^\s*(.*?)\s*<([^>]+)>\s*$/)
+  return m ? { name: m[1].replace(/^"|"$/g, ''), email: m[2].trim() } : { name: '', email: from.trim() }
+}
+
+async function unsubscribeHeaders(email: string): Promise<Record<string, string> | undefined> {
+  try {
+    const site  = process.env.NEXT_PUBLIC_SITE_URL || 'https://dennyangelow.com'
+    const clean = email.trim().toLowerCase()
+    const token = await createUnsubscribeToken(clean)
+    return {
+      'List-Unsubscribe':      `<${site}/api/leads/unsubscribe?email=${encodeURIComponent(clean)}&token=${token}>`,
+      'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+    }
+  } catch (e: any) {
+    console.error('[mailer] List-Unsubscribe пропуснат:', e?.message || e)
+    return undefined
+  }
+}
+
+export async function sendEmail({ to, from, subject, html, unsubscribeEmail, provider }: SendEmailParams): Promise<SESSendResult> {
+  const [active, settings] = await Promise.all([
+    provider ? Promise.resolve(provider) : getEmailProvider(),
     getEmailSettings(),
   ])
+  const sender = from ? parseFrom(from) : { name: settings.fromName, email: settings.fromAddr }
+
+  if (active === 'brevo') {
+    return sendViaBrevo({
+      to, subject, html,
+      text:     htmlToText(html),
+      fromName: sender.name || settings.fromName,
+      fromAddr: sender.email,
+      replyTo:  settings.replyTo,
+      headers:  unsubscribeEmail ? await unsubscribeHeaders(unsubscribeEmail) : undefined,
+    })
+  }
 
   return sendViaSES({
-    to,
-    from:    resolvedFrom,
-    subject,
-    html,
+    to, subject, html,
+    from:    from || `${settings.fromName} <${settings.fromAddr}>`,
     replyTo: settings.replyTo,
   })
 }

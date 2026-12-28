@@ -14,7 +14,7 @@ export async function offerStats(): Promise<SourceStat[]> {
   }
   for (let from = 0; ; from += 1000) {
     const { data, error } = await supabaseAdmin.from('page_views').select('id, visitor_id, utm_source')
-      .eq('path', '/oferta').eq('is_internal', false).gte('created_at', since).order('id').range(from, from + 999)
+      .like('path', '/oferta%').eq('is_internal', false).gte('created_at', since).order('id').range(from, from + 999)
     if (error) throw new Error(error.message)
     for (const r of data || []) get(r.utm_source).ids.add(r.visitor_id || r.id)
     if (!data || data.length < 1000) break

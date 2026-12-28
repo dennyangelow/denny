@@ -1,5 +1,7 @@
 'use client'
-// app/admin/components/SettingsTab.tsx — v13
+// app/admin/components/SettingsTab.tsx — v14
+// ✅ v14: карта "Доставчик на имейли" (Brevo / Amazon SES). email_provider се сменя
+//    само от нея — изключен е от автоматичния запис, за да не го връща назад.
 // ✅ v12 → v13: махнат фалшивият превключвател "Активни" (ключът resend_enabled не се чете от
 //    нито един route — не спираше нищо) и твърдо вписаното "разписание". Вместо тях картата
 //    "✉️ Email автоматизации" показва РЕАЛНИЯ статус от последния tick (settings.automations_last_tick):
@@ -46,6 +48,7 @@
 
 import { useState, useEffect, useRef, useMemo } from 'react'
 import { toast } from '@/components/ui/Toast'
+import { EmailProviderCard } from './EmailProviderCard'
 
 interface Props { ordersCount: number; leadsCount: number }
 
@@ -128,7 +131,7 @@ const SECTIONS = [
     description: 'От кой адрес/име излизат ВСИЧКИ системни и автоматизирани имейли, Reply-To, и текстовете в рамката на писмата',
     keys: [
       { key: 'email_from_name',      label: 'От (Имена)', type: 'text',     placeholder: 'Denny Angelow' },
-      { key: 'email_from_addr',      label: 'От (Имейл)', type: 'email',    placeholder: 'support@dennyangelow.com', hint: 'Трябва да е verified адрес/домейн в Amazon SES, иначе изпращането ще гърми.' },
+      { key: 'email_from_addr',      label: 'От (Имейл)', type: 'email',    placeholder: 'support@dennyangelow.com', hint: 'Домейнът трябва да е потвърден при активния доставчик (Brevo или SES).' },
       { key: 'email_reply_to',       label: 'Reply-To',   type: 'email',    placeholder: 'support@dennyangelow.com', hint: 'Къде пада отговорът, ако клиентът натисне "Отговори" в inbox-а си.' },
       { key: 'email_sender_tagline', label: 'Ред под логото в писмата', type: 'text', placeholder: 'Denny Angelow — Агро Консултант', hint: 'Малкият сив текст в зеления header на всяко автоматизирано писмо (Темплейти таба).' },
       { key: 'email_footer_text',    label: 'Футър текст (над "Отпиши се тук")', type: 'textarea', placeholder: 'Получаваш този имейл, защото се регистрира на dennyangelow.com.', hint: 'Показва се във всяко писмо, точно над линка за отписване.' },
@@ -187,7 +190,7 @@ function validate(vals: Record<string, string>): string[] {
 
 // Ключове, които само се четат тук (пише ги tick-ът) — не ги връщаме в базата.
 function withoutReadOnly(v: Record<string, string>): Record<string, string> {
-  const { automations_last_tick: _t, resend_enabled: _r, ...rest } = v
+  const { automations_last_tick: _t, resend_enabled: _r, email_provider: _p, ...rest } = v
   return rest
 }
 
@@ -245,6 +248,7 @@ export function SettingsTab({ ordersCount, leadsCount }: Props) {
   const [search,     setSearch]     = useState('')
   const [expanded,   setExpanded]   = useState<Set<string>>(new Set())
   const isFirstLoad = useRef(true)
+  const [providerName, setProviderName] = useState('')
 
   // ✅ v12 — за "▶ Стартирай ръчно сега" бутона (виж triggerSequence долу)
   const [triggeringNow, setTriggeringNow] = useState(false)
@@ -585,7 +589,7 @@ export function SettingsTab({ ordersCount, leadsCount }: Props) {
             <div style={{ fontSize: 12, color: '#4338ca', lineHeight: 1.7 }}>
               Важат за <strong>всички</strong> автоматизирани писма (наръчник серия, изоставена количка/поръчка, бъдещи темплейти от Темплейти таба).<br/>
               <br/>
-              <strong>От (Имейл)</strong> трябва да е verified адрес/домейн в Amazon SES конзолата — иначе изпращането гърми.<br/>
+              <strong>От (Имейл)</strong> трябва да е от домейн, потвърден при активния доставчик.<br/>
               <br/>
               Поръчката-потвърждение към клиента и известието към теб (admin) НЕ минават оттук — те нямат footer/unsubscribe и не се пипат от тези полета.
             </div>
@@ -621,7 +625,7 @@ export function SettingsTab({ ordersCount, leadsCount }: Props) {
               "пусни веднага". */}
           <div style={{ background: '#fff', border: '1px solid var(--border)', borderRadius: 14, padding: 20 }}>
             <h2 style={{ fontSize: 14, fontWeight: 700, margin: '0 0 4px' }}>✉️ Email автоматизации</h2>
-            <p style={{ fontSize: 11, color: '#9ca3af', margin: '0 0 14px', lineHeight: 1.5 }}>Писма по събития (наръчник, количка, пратка, доставена поръчка), през Amazon SES.</p>
+            <p style={{ fontSize: 11, color: '#9ca3af', margin: '0 0 14px', lineHeight: 1.5 }}>Писма по събития (наръчник, количка, пратка, доставена поръчка).</p>
 
             <div style={{ marginTop: 6, background: '#f8fafc', borderRadius: 8, padding: '8px 10px', fontSize: 11.5, color: '#374151', lineHeight: 1.7 }}>
               <strong style={{ display: 'block', marginBottom: 2 }}>Последно пускане (cron, на всеки час):</strong>
@@ -636,12 +640,12 @@ export function SettingsTab({ ordersCount, leadsCount }: Props) {
               )}
             </div>
 
-            {sandboxHit && (
+            {sandboxHit && providerName !== 'Brevo' && (
               <div style={{ marginTop: 8, background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 8, padding: '8px 10px', fontSize: 11.5, color: '#991b1b', lineHeight: 1.6 }}>
                 <strong>🚫 Amazon SES е в sandbox.</strong> Писма се пращат само до потвърдени адреси. AWS → SES (eu-north-1) → Account dashboard → Request production access.
               </div>
             )}
-            {!sandboxHit && tick?.firstError && (
+            {(!sandboxHit || providerName === 'Brevo') && tick?.firstError && (
               <div style={{ marginTop: 8, background: '#fffbeb', border: '1px solid #fde68a', borderRadius: 8, padding: '8px 10px', fontSize: 11, color: '#92400e', lineHeight: 1.5, wordBreak: 'break-word' }}>
                 Последна грешка: {tick.firstError}
               </div>
@@ -650,7 +654,7 @@ export function SettingsTab({ ordersCount, leadsCount }: Props) {
             <div style={{ marginTop: 10, background: '#f0fdf4', borderRadius: 9, padding: '10px 12px', fontSize: 12, color: '#166534', lineHeight: 1.6 }}>
               <strong style={{ display: 'block', marginBottom: 2, color: '#14532d' }}>Кое е включено и кога тръгва:</strong>
               Управлява се в „Имейл → Автоматизации" (Активирай / Спри за всеки workflow и забавяне по стъпки).<br/>
-              <strong style={{ color: '#92400e' }}>⚠️ Env vars:</strong> <code>SES_ACCESS_KEY_ID</code>, <code>SES_SECRET_ACCESS_KEY</code>, <code>SES_REGION</code> в Vercel.
+              Доставчикът се избира от картата „Доставчик на имейли“.
             </div>
 
             <button onClick={triggerSequence} disabled={triggeringNow}
@@ -658,6 +662,8 @@ export function SettingsTab({ ordersCount, leadsCount }: Props) {
               {triggeringNow ? '⏳ Изпълнява...' : '▶ Стартирай ръчно сега'}
             </button>
           </div>
+
+          <EmailProviderCard onProvider={setProviderName} />
 
           {/* Status */}
           <div style={{ background: '#fff', border: '1px solid var(--border)', borderRadius: 14, padding: 20 }}>
@@ -667,7 +673,7 @@ export function SettingsTab({ ordersCount, leadsCount }: Props) {
               { label: 'Абонати',    value: leadsCount,    color: '#0ea5e9' },
               { label: 'Framework',  value: 'Next.js 14' },
               { label: 'База данни', value: 'Supabase' },
-              { label: 'Email',      value: sandboxHit ? '🚫 SES sandbox' : tick?.at ? '✉️ Amazon SES' : 'Amazon SES', color: sandboxHit ? '#dc2626' : '#16a34a' },
+              { label: 'Email',      value: providerName || '—' },
               { label: 'Hosting',    value: 'Vercel' },
             ].map(row => (
               <div key={row.label} style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 0', borderBottom: '1px solid #f5f5f5', fontSize: 13 }}>
@@ -708,6 +714,7 @@ export function SettingsTab({ ordersCount, leadsCount }: Props) {
             <h2 style={{ fontSize: 14, fontWeight: 700, margin: '0 0 10px' }}>🔗 Бързи линкове</h2>
             {[
               { label: 'Supabase Dashboard', url: 'https://app.supabase.com',             icon: '⬡', color: '#3ecf8e' },
+              { label: 'Brevo',              url: 'https://app.brevo.com',                 icon: '📮', color: '#0b996e' },
               { label: 'Amazon SES Console', url: 'https://console.aws.amazon.com/ses/',   icon: '📨', color: '#ff9900' },
               { label: 'Vercel Dashboard',   url: 'https://vercel.com/dashboard',          icon: '▲', color: '#111' },
               { label: 'Главна страница',    url: '/',                                     icon: '◫', color: '#6b7280' },
@@ -728,6 +735,7 @@ export function SettingsTab({ ordersCount, leadsCount }: Props) {
             <h2 style={{ fontSize: 13, fontWeight: 700, color: '#92400e', marginBottom: 10 }}>⚠️ Сигурност</h2>
             {[
               ['ADMIN_SECRET',   'Задай в Vercel → Env Vars. Без него /admin е публичен!'],
+              ['BREVO_API_KEY / BREVO_WEBHOOK_SECRET', 'Задай в Vercel → Env Vars за Brevo.'],
               ['SES_ACCESS_KEY_ID / SES_SECRET_ACCESS_KEY', 'Задай в Vercel → Env Vars за Amazon SES.'],
               ['RLS в Supabase', 'Row Level Security трябва да е активирана.'],
               // ✅ v12 — /api/leads/sequence е изтрит; CRON_SECRET вече пази

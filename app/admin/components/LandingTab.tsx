@@ -2,6 +2,7 @@
 // app/admin/components/LandingTab.tsx — v1: лендинг страниците и заявките от тях
 import { useState, useEffect } from 'react'
 import { OffersTab } from './OffersTab'
+import { LandingEditor } from './LandingEditor'
 
 const PAGES = [
   { path: '/oferta', title: 'Atlas Terra: 100+20, 200+40, 300+120, 600+240 л' },
@@ -58,6 +59,7 @@ export function LandingTab() {
                 ))}</tbody>
               </table>}
         </div>
+        <LandingEditor />
       </div>
       <OffersTab />
     </div>

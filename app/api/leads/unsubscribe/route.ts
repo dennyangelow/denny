@@ -1,4 +1,6 @@
-// app/api/leads/unsubscribe/route.ts — v3
+// app/api/leads/unsubscribe/route.ts — v4
+// ✅ v4: отписване с един клик (List-Unsubscribe) — email и token идват от URL-а.
+//    Записва и unsubscribed_at.
 // ✅ v2 → v3: 500 отговорът не връща вътрешното съобщение на грешката (ендпойнтът е публичен).
 //
 //
@@ -24,7 +26,11 @@ import { verifyUnsubscribeToken } from '@/lib/unsubscribe-token'
 
 export async function POST(req: NextRequest) {
   try {
-    const { email, token, reason } = await req.json()
+    const q    = req.nextUrl.searchParams
+    const body = await req.json().catch(() => ({}))   // one-click праща форма, не JSON
+    const email  = body?.email  || q.get('email')
+    const token  = body?.token  || q.get('token')
+    const reason = body?.reason || (q.get('token') ? 'one_click' : null)
     if (!email) return NextResponse.json({ error: 'Email required' }, { status: 400 })
 
     const cleanEmail = String(email).toLowerCase().trim()
@@ -40,7 +46,8 @@ export async function POST(req: NextRequest) {
       .from('leads')
       .update({
         subscribed: false,
-        unsubscribe_reason: reason || null,
+        unsubscribe_reason: reason ? String(reason).slice(0, 300) : null,
+        unsubscribed_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
       })
       .eq('email', cleanEmail)

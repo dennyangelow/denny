@@ -90,6 +90,7 @@
 
 import { supabaseAdmin } from '@/lib/supabase'
 import { sendEmail } from '@/lib/mailer'
+import { MailError } from '@/lib/mail-error'
 import { buildCustomEmail } from '@/lib/email-templates'
 
 /** delay_days + delay_hours → общо милисекунди. Единна формула, ползвана навсякъде. */
@@ -606,9 +607,18 @@ async function runStep(enr: EnrollmentRow): Promise<{ sent: boolean; error?: str
   // webhook-ът (Open/Click) да мачва ТОЧНО това писмо, не "последното".
   let messageId: string | undefined
   try {
-    const result = await sendEmail({ to: email, subject, html })
+    const result = await sendEmail({ to: email, subject, html, unsubscribeEmail: email })
     messageId = result.messageId
   } catch (sendErr: any) {
+    // Лимит или грешна настройка: отлагаме с 1 час, без да хабим опит
+    if (sendErr instanceof MailError && sendErr.retryLater) {
+      await supabaseAdmin.from('workflow_enrollments').update({
+        next_run_at: new Date(Date.now() + 3600000).toISOString(),
+        last_error:  `[ОТЛОЖЕНО] ${sendErr.message}`.slice(0, 480),
+        updated_at:  now,
+      }).eq('id', enr.id)
+      return { sent: false, error: `отложено с 1 час: ${sendErr.message}` }
+    }
     return { sent: false, error: await recordFailure(enr, `sendEmail: ${sendErr?.message || sendErr}`) }
   }
 

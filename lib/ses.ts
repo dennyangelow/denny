@@ -53,7 +53,7 @@ const CONFIGURATION_SET = process.env.SES_CONFIGURATION_SET || 'my-first-configu
 // ✅ v5 — груб, но безопасен HTML→text. Не е нужна пълна HTML парсър
 // точност (plain-text версията е fallback за клиенти без HTML рендиране,
 // не крайният продукт) — важното е да няма сурови тагове и да е четимо.
-function htmlToText(html: string): string {
+export function htmlToText(html: string): string {
   return html
     // Изцяло маха <script>/<style> съдържание (никога не искаме в text версията)
     .replace(/<(script|style)[^>]*>[\s\S]*?<\/\1>/gi, '')
