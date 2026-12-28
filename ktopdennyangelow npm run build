@@ -1,0 +1,27 @@
+[33mcommit 47b6955aa729f8e19f8b6aba4504b7a473782ff2[m[33m ([m[1;36mHEAD[m[33m -> [m[1;32mmain[m[33m, [m[1;31morigin/main[m[33m)[m
+Author: dennyangelow <p0undzz@yahoo.com>
+Date:   Mon Dec 28 07:44:09 2026 +0200
+
+    Email stage 1: Brevo provider
+
+ app/admin/components/EmailProviderCard.tsx |  87 [32m++++++++++++++++++++++[m
+ app/admin/components/EmailTemplatesTab.tsx |   8 [32m++[m[31m-[m
+ app/admin/components/LandingEditor.tsx     | 112 [32m+++++++++++++++++++++++++++++[m
+ app/admin/components/LandingTab.tsx        |   2 [32m+[m
+ app/admin/components/SettingsTab.tsx       |  26 [32m++++[m[31m---[m
+ app/api/admin/email-provider/route.ts      |  65 [32m+++++++++++++++++[m
+ app/api/landing/route.ts                   |  54 [32m++++++++++++++[m
+ app/api/leads/broadcast/route.ts           |  10 [32m++[m[31m-[m
+ app/api/leads/unsubscribe/route.ts         |  13 [32m+++[m[31m-[m
+ app/api/webhooks/brevo/route.ts            |  74 [32m+++++++++++++++++++[m
+ app/oferta/[slug]/page.tsx                 |  54 [32m++++++++++++++[m
+ app/oferta/route.ts                        |  30 [32m++++++[m[31m--[m
+ lib/automations.ts                         |  12 [32m+++[m[31m-[m
+ lib/brevo.ts                               |  46 [32m++++++++++++[m
+ lib/landing.ts                             |  19 [32m+++++[m
+ lib/mail-error.ts                          |   9 [32m+++[m
+ lib/mailer.ts                              |  90 [32m+++++++++++++++[m[31m--------[m
+ lib/offer-stats.ts                         |   2 [32m+[m[31m-[m
+ lib/ses.ts                                 |   2 [32m+[m[31m-[m
+ middleware.ts                              |   4 [32m+[m[31m-[m
+ 20 files changed, 664 insertions(+), 55 deletions(-)

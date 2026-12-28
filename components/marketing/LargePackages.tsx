@@ -99,7 +99,7 @@ export function LargePackages({ offers, products = [] }: { offers: UpsellOffer[]
           return (
             <button key={p.paid} type="button" aria-pressed={on} className={`lp-card${hot ? ' hot' : ''}${on ? ' on' : ''}`}
               onClick={() => { setPaket(p.paid); setState('idle'); setError('') }}>
-              {hot && <span className="lp-badge">СКОКЪТ КЪМ 40%</span>}
+              {hot && <span className="lp-badge">ОТТУК ВЕЧЕ Е 40%</span>}
               <b className="lp-pct">+{Math.round(100 * p.gift / p.paid)}%</b>
               <span className="lp-what">плащаш {p.paid} л<b>получаваш {p.paid + p.gift} л</b></span>
               {p.save > 0 && <span className="lp-save">Спестяваш около {p.save.toLocaleString('bg-BG')} €</span>}

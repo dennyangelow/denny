@@ -19,6 +19,8 @@ const nextConfig = {
   poweredByHeader: false,
   experimental: {
     optimizePackageImports: ['lucide-react', 'recharts', 'date-fns'],
+    // /oferta чете HTML файла по време на работа — трябва да е в пакета на Vercel
+    outputFileTracingIncludes: { '/oferta': ['./content/oferta.html'] },
   },
   async headers() {
     return [
