@@ -1,4 +1,13 @@
-// lib/automations.ts — v12
+// lib/automations.ts — v13
+//
+// ПОПРАВКИ v13 (етап 2):
+//   ✅ Серия за конкретен наръчник: workflows.trigger_config.naruchnik_slug (празно = всички).
+//   ✅ enrollAndRunFirstStep() връща дали има писмо "веднага" (стъпка 1 без забавяне) —
+//      ако няма, /api/leads праща наръчника директно.
+//   ✅ Без повторни писма при две поръчки на един клиент (context.done_ids).
+//   ✅ Нова количка на същия клиент вече задейства серията отново (ключ = cart_stamp).
+//   ✅ Колички, по-стари от CART_MAX_AGE_DAYS дни, не се пипат.
+//   ✅ Tick-ът има времеви бюджет и спира при лимит на доставчика.
 //
 // ПОПРАВКИ v12 (спрямо v11):
 //   ✅ "Спри" вече НАИСТИНА спира: enrollments на workflow с active=false не се
@@ -131,6 +140,8 @@ interface PollStats { staleOrders: number; staleCarts: number; newEnrollments: n
 const MAX_SEND_ATTEMPTS = 3
 const LEASE_MINUTES     = 15   // колко "заключваме" enrollment-а, докато го обработваме
 const TICK_BATCH        = 30
+const TIME_BUDGET_MS    = 45000   // ✅ v13: спираме преди лимита на функцията (60 сек)
+const CART_MAX_AGE_DAYS = 3       // ✅ v13: по-стари колички не получават напомняне
 
 // ✅ v8 — exponential backoff за retry между неуспешни опити за изпращане.
 // Индекс = attempts-1 (1-ви неуспешен опит → BACKOFF_MINUTES[0], и т.н.).
@@ -151,21 +162,26 @@ const OVERDUE_EXIT_DAYS = 7
 // ✅ v12 — Amazon SES още е в sandbox: праща се само до потвърдени адреси.
 const isSesSandboxError = (m: string) => /not verified|identities failed the check/i.test(m)
 
-/** Записва lead-а във всички АКТИВНИ workflows от даден trigger_type (само НОВИ enrollments се връщат). */
-export async function enrollLead(
+/** Записва lead-а в активните workflows. immediate = стъпка 1 съществува и е без забавяне. */
+async function enrollDetailed(
   triggerType: string,
   leadId: string,
-  context: Record<string, any> = {}
-): Promise<string[]> {
+  context: Record<string, any>
+): Promise<{ id: string; immediate: boolean }[]> {
   const { data: workflows } = await supabaseAdmin
-    .from('workflows').select('id').eq('trigger_type', triggerType).eq('active', true)
+    .from('workflows').select('id, trigger_config').eq('trigger_type', triggerType).eq('active', true)
 
-  const newlyEnrolled: string[] = []
+  const newlyEnrolled: { id: string; immediate: boolean }[] = []
   for (const wf of workflows || []) {
+    // ✅ v13: серия само за един наръчник
+    const onlySlug = wf.trigger_config?.naruchnik_slug
+    if (triggerType === 'naruchnik_download' && onlySlug && onlySlug !== context.naruchnik_slug) continue
+
     // delay на първата стъпка → кога е дължима (0 = веднага)
     const { data: first } = await supabaseAdmin
       .from('workflow_steps').select('delay_days, delay_hours')
       .eq('workflow_id', wf.id).eq('step_number', 1).eq('active', true).maybeSingle()
+    const delay = delayMs(first?.delay_days, first?.delay_hours)
 
     // ignoreDuplicates + .select(): само наистина новосъздаден ред се връща
     const { data, error } = await supabaseAdmin.from('workflow_enrollments')
@@ -174,7 +190,7 @@ export async function enrollLead(
           workflow_id:  wf.id,
           lead_id:      leadId,
           current_step: 0,
-          next_run_at:  new Date(Date.now() + delayMs(first?.delay_days, first?.delay_hours)).toISOString(),
+          next_run_at:  new Date(Date.now() + delay).toISOString(),
           status:       'active',
           context,
         },
@@ -182,9 +198,18 @@ export async function enrollLead(
       )
       .select('id')
 
-    if (!error && data && data.length > 0) newlyEnrolled.push(wf.id)
+    if (!error && data && data.length > 0) newlyEnrolled.push({ id: wf.id, immediate: !!first && delay === 0 })
   }
   return newlyEnrolled
+}
+
+/** Записва lead-а във всички АКТИВНИ workflows от даден trigger_type (само НОВИ enrollments се връщат). */
+export async function enrollLead(
+  triggerType: string,
+  leadId: string,
+  context: Record<string, any> = {}
+): Promise<string[]> {
+  return (await enrollDetailed(triggerType, leadId, context)).map(e => e.id)
 }
 
 /**
@@ -192,7 +217,7 @@ export async function enrollLead(
  * enrollLead() пропуска вече съществуващ (workflow_id, lead_id), т.е. клиент,
  * минал веднъж през автоматизацията, не влизаше в нея повече. Тук:
  *   • няма enrollment → нов (през enrollLead);
- *   • има за СЪЩИЯ запис (order_id/cart_id) → пропуска (вече е обработен);
+ *   • има за СЪЩИЯ или вече минал запис (order_id/cart_stamp, context.done_ids) → пропуска;
  *   • има за друг запис, но още върви → пропуска (изчакваме да приключи);
  *   • има за друг запис и е приключил → рестартира се с новия контекст.
  * Връща броя нови/рестартирани enrollments.
@@ -201,7 +226,7 @@ async function enrollPoll(
   triggerType: string,
   leadId: string,
   context: Record<string, any>,
-  keyField: 'order_id' | 'cart_id'
+  keyField: 'order_id' | 'cart_stamp'
 ): Promise<number> {
   const fresh = new Set(await enrollLead(triggerType, leadId, context))
   let count = fresh.size
@@ -216,22 +241,26 @@ async function enrollPoll(
       .eq('workflow_id', wf.id).eq('lead_id', leadId).maybeSingle()
     if (!existing) continue
     if (existing.context?.[keyField] === context[keyField]) continue
+    // ✅ v13: вече обработен по-рано запис (иначе две поръчки се редуваха и писмата се повтаряха)
+    const doneIds: string[] = existing.context?.done_ids || []
+    if (doneIds.includes(context[keyField])) continue
     if (existing.status === 'active') continue
+    const previous = existing.context?.[keyField]
 
     const { data: first } = await supabaseAdmin
       .from('workflow_steps').select('delay_days, delay_hours')
       .eq('workflow_id', wf.id).eq('step_number', 1).eq('active', true).maybeSingle()
 
-    const { error } = await supabaseAdmin.from('workflow_enrollments').update({
+    const { data: restarted, error } = await supabaseAdmin.from('workflow_enrollments').update({
       current_step: 0,
       attempts:     0,
       last_error:   null,
       status:       'active',
-      context,
+      context:      { ...context, done_ids: [...doneIds, previous].filter(Boolean).slice(-30) },
       next_run_at:  new Date(Date.now() + delayMs(first?.delay_days, first?.delay_hours)).toISOString(),
       updated_at:   new Date().toISOString(),
-    }).eq('id', existing.id)
-    if (!error) count++
+    }).eq('id', existing.id).neq('status', 'active').select('id')   // паралелен tick не рестартира втори път
+    if (!error && restarted && restarted.length > 0) count++
   }
   return count
 }
@@ -321,12 +350,14 @@ async function pollTriggers(): Promise<PollStats> {
 
   // ── Колички, недокоснати >2ч, все още неконвертирани, без вече пратен reminder ──
   const cartCutoff = new Date(Date.now() - 2 * 3600000).toISOString()
+  const cartOldest = new Date(Date.now() - CART_MAX_AGE_DAYS * 86400000).toISOString()
   const { data: staleCarts } = await supabaseAdmin
     .from('abandoned_carts')
-    .select('id, email, name, items, total')
+    .select('id, email, name, items, total, updated_at')
     .eq('converted', false)
     .is('reminded_at', null)
     .lt('updated_at', cartCutoff)
+    .gt('updated_at', cartOldest)
     .not('email', 'is', null)
     .limit(100)
 
@@ -335,7 +366,9 @@ async function pollTriggers(): Promise<PollStats> {
     if (!c.email) continue
     const leadId = await findOrCreateLead(c.email, c.name || null, 'cart')
     if (!leadId) continue
-    stats.newEnrollments += await enrollPoll('cart_abandoned', leadId, { cart_id: c.id, items: c.items, total: c.total }, 'cart_id')
+    stats.newEnrollments += await enrollPoll('cart_abandoned', leadId, {
+      cart_id: c.id, cart_stamp: `${c.id}:${c.updated_at}`, items: c.items, total: c.total,
+    }, 'cart_stamp')
   }
   return stats
 }
@@ -469,10 +502,10 @@ async function checkConditions(
   return { action: 'send' }
 }
 
-async function runStep(enr: EnrollmentRow): Promise<{ sent: boolean; error?: string }> {
+async function runStep(enr: EnrollmentRow): Promise<{ sent: boolean; error?: string; deferred?: boolean }> {
   // ✅ v12: спрян workflow → не пипаме enrollment-а (остава 'active', чака пускане)
   const { data: wf } = await supabaseAdmin
-    .from('workflows').select('active').eq('id', enr.workflow_id).maybeSingle()
+    .from('workflows').select('active, trigger_config').eq('id', enr.workflow_id).maybeSingle()
   if (!wf?.active) return { sent: false }
 
   if (!(await claim(enr))) return { sent: false }   // друг изпълнител го държи / още не е дължим
@@ -481,6 +514,15 @@ async function runStep(enr: EnrollmentRow): Promise<{ sent: boolean; error?: str
   if (enr.next_run_at && Date.now() - new Date(enr.next_run_at).getTime() > OVERDUE_EXIT_DAYS * 86400000) {
     await supabaseAdmin.from('workflow_enrollments')
       .update({ status: 'exited', last_error: `изоставена — закъсняла над ${OVERDUE_EXIT_DAYS} дни (workflow е бил спрян или cron-ът не е работил)`, updated_at: new Date().toISOString() })
+      .eq('id', enr.id)
+    return { sent: false }
+  }
+
+  // ✅ v13: серия за друг наръчник (записани преди да се избере наръчник) → излизат
+  const onlySlug = wf.trigger_config?.naruchnik_slug
+  if (onlySlug && enr.context?.naruchnik_slug && enr.context.naruchnik_slug !== onlySlug) {
+    await supabaseAdmin.from('workflow_enrollments')
+      .update({ status: 'exited', last_error: 'серията е за друг наръчник', updated_at: new Date().toISOString() })
       .eq('id', enr.id)
     return { sent: false }
   }
@@ -617,7 +659,7 @@ async function runStep(enr: EnrollmentRow): Promise<{ sent: boolean; error?: str
         last_error:  `[ОТЛОЖЕНО] ${sendErr.message}`.slice(0, 480),
         updated_at:  now,
       }).eq('id', enr.id)
-      return { sent: false, error: `отложено с 1 час: ${sendErr.message}` }
+      return { sent: false, deferred: true, error: `отложено с 1 час: ${sendErr.message}` }
     }
     return { sent: false, error: await recordFailure(enr, `sendEmail: ${sendErr?.message || sendErr}`) }
   }
@@ -655,32 +697,41 @@ async function runStep(enr: EnrollmentRow): Promise<{ sent: boolean; error?: str
   return { sent: true }
 }
 
-/** Записва lead-а и веднага изпраща стъпка 1 (ако е с delay 0) — за "човекът чака СЕГА" тригери. */
+/**
+ * Записва lead-а и веднага изпраща стъпка 1 (ако е с delay 0) — за "човекът чака СЕГА" тригери.
+ * ✅ v13: връща immediate=true, ако поне една НОВА серия има писмо без забавяне
+ *    (пратено сега или чакащо повторен опит).
+ */
 export async function enrollAndRunFirstStep(
   triggerType: string,
   leadId: string,
   context: Record<string, any> = {}
-): Promise<void> {
-  const workflowIds = await enrollLead(triggerType, leadId, context)
-  if (workflowIds.length === 0) return
+): Promise<{ immediate: boolean }> {
+  const enrolled = await enrollDetailed(triggerType, leadId, context)
+  if (enrolled.length === 0) return { immediate: false }
+  const immediate = enrolled.some(e => e.immediate)
 
   const { data: enrollments } = await supabaseAdmin
     .from('workflow_enrollments')
     .select('*, leads(email, name, subscribed, tags)')
-    .eq('lead_id', leadId).in('workflow_id', workflowIds).eq('status', 'active')
+    .eq('lead_id', leadId).in('workflow_id', enrolled.map(e => e.id)).eq('status', 'active')
 
   for (const enr of (enrollments || []) as EnrollmentRow[]) {
     try { await runStep(enr) }   // claim() сам пропуска стъпки с бъдещ next_run_at
     catch (err: any) { console.error('[automations] enrollAndRunFirstStep:', err.message) }
   }
+  return { immediate }
 }
 
 /** Hourly tick — обработва дължимите enrollments (всички тригер типове). */
 export async function processDueEnrollments(
-  limit = TICK_BATCH
+  limit = TICK_BATCH,
+  budgetMs = TIME_BUDGET_MS
 ): Promise<{ processed: number; sent: number; errors: string[]; poll: PollStats }> {
   const errors: string[] = []
+  const startedAt = Date.now()
   let sent = 0
+  let handled = 0
   let poll: PollStats = { staleOrders: 0, staleCarts: 0, newEnrollments: 0, deliveredOrders: 0 }
 
   // ✅ едно сканиране на orders/abandoned_carts преди обичайната опашка от
@@ -705,11 +756,14 @@ export async function processDueEnrollments(
     .limit(limit)
 
   for (const enr of (due || []) as EnrollmentRow[]) {
+    if (Date.now() - startedAt > budgetMs) break   // останалите — на следващия tick
+    handled++
     try {
       const result = await runStep(enr)
       if (result.sent) sent++
       if (result.error) errors.push(`enrollment ${enr.id}: ${result.error}`)
-      await new Promise(r => setTimeout(r, 150))   // SES rate limit
+      if (result.deferred) break                     // лимит/настройка на доставчика
+      await new Promise(r => setTimeout(r, 150))     // пауза между писмата
     } catch (e: any) {
       errors.push(`enrollment ${enr.id}: ${e.message}`)
     }
@@ -721,7 +775,7 @@ export async function processDueEnrollments(
       {
         key: 'automations_last_tick',
         value: JSON.stringify({
-          at: new Date().toISOString(), processed: (due || []).length, sent,
+          at: new Date().toISOString(), processed: handled, sent,
           errors: errors.length, firstError: errors[0] || null, poll,
         }),
       },
@@ -731,5 +785,5 @@ export async function processDueEnrollments(
     console.error('[automations] last_tick write:', e?.message)
   }
 
-  return { processed: (due || []).length, sent, errors, poll }
+  return { processed: handled, sent, errors, poll }
 }

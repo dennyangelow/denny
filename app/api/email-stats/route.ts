@@ -1,4 +1,5 @@
-// app/api/email-stats/route.ts — v4
+// app/api/email-stats/route.ts — v5
+// ✅ v5: вярни числа при над 1000 записа; писмата с наръчник имат собствен етикет.
 //
 // ПОПРАВКИ v3 (спрямо v2) — "подобри статистиките както трябва":
 //   ✅ НОВО: workflowStats — active/completed/exited броячи ПО workflow
@@ -39,14 +40,22 @@ export async function GET() {
     const since30d = new Date(Date.now() - 30 * 86400000).toISOString()
 
     // ── Sequence logs (последните 90 дни) ─────────────────────────────────
-    const { data: logs } = await supabaseAdmin
-      .from('email_logs')
-      .select('sequence_name, step_number, sent_at, opened_at, clicked_at')
-      .gte('sent_at', since90d)
+    // Supabase връща най-много 1000 реда на заявка → четем на порции
+    const logs: { sequence_name: string | null; step_number: number; opened_at: string | null; clicked_at: string | null }[] = []
+    for (let from = 0; from < 100000; from += 1000) {
+      const { data: page } = await supabaseAdmin
+        .from('email_logs')
+        .select('sequence_name, step_number, opened_at, clicked_at')
+        .gte('sent_at', since90d)
+        .order('sent_at', { ascending: false })
+        .range(from, from + 999)
+      logs.push(...(page || []))
+      if (!page || page.length < 1000) break
+    }
 
     // ✅ Реалните имена на workflow-ите, за sequence_name='workflow:<uuid>' редове
     const workflowIds = Array.from(new Set(
-      (logs || [])
+      logs
         .map(l => l.sequence_name)
         .filter((s): s is string => !!s && s.startsWith('workflow:'))
         .map(s => s.slice('workflow:'.length))
@@ -58,12 +67,14 @@ export async function GET() {
     }
 
     const byKey = new Map<string, { label: string; sent: number; opened: number; clicked: number }>()
-    for (const log of logs || []) {
+    for (const log of logs) {
       const key = `${log.sequence_name}::${log.step_number}`
       let label: string
       if (log.sequence_name?.startsWith('workflow:')) {
         const wfId = log.sequence_name.slice('workflow:'.length)
         label = `${workflowNames.get(wfId) || 'Автоматизация'} — стъпка ${log.step_number}`
+      } else if (log.sequence_name?.startsWith('naruchnik:')) {
+        label = `Наръчник (директно) — ${log.sequence_name.slice('naruchnik:'.length)}`
       } else {
         label = LEGACY_STEP_LABELS[log.step_number] || `${log.sequence_name || 'Стъпка'} ${log.step_number}`
       }
@@ -124,17 +135,21 @@ export async function GET() {
       .from('workflows')
       .select('id, name, trigger_type, active')
 
-    const { data: enrollments } = await supabaseAdmin
-      .from('workflow_enrollments')
-      .select('workflow_id, status, last_error')
-
-    const workflowStats = (workflows || []).map(wf => {
-      const rows      = (enrollments || []).filter(e => e.workflow_id === wf.id)
-      const active    = rows.filter(e => e.status === 'active').length
-      const completed = rows.filter(e => e.status === 'completed').length
-      const exitedRows = rows.filter(e => e.status === 'exited')
+    const workflowStats = await Promise.all((workflows || []).map(async wf => {
+      const count = async (status: string) => {
+        const { count } = await supabaseAdmin
+          .from('workflow_enrollments').select('id', { count: 'exact', head: true })
+          .eq('workflow_id', wf.id).eq('status', status)
+        return count ?? 0
+      }
+      const [active, completed, exited, errorRows] = await Promise.all([
+        count('active'), count('completed'), count('exited'),
+        supabaseAdmin.from('workflow_enrollments').select('last_error')
+          .eq('workflow_id', wf.id).eq('status', 'exited').not('last_error', 'is', null)
+          .order('updated_at', { ascending: false }).limit(50),
+      ])
       const sampleErrors = Array.from(new Set(
-        exitedRows.map(e => e.last_error).filter((e): e is string => !!e)
+        (errorRows.data || []).map(e => e.last_error as string)
       )).slice(0, 3)
 
       return {
@@ -142,10 +157,10 @@ export async function GET() {
         name: wf.name,
         triggerType: wf.trigger_type,
         active: wf.active,
-        enrollments: { active, completed, exited: exitedRows.length },
+        enrollments: { active, completed, exited },
         sampleErrors,
       }
-    })
+    }))
 
     return NextResponse.json({
       sequenceStats,

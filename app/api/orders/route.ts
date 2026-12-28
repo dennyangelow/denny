@@ -1,4 +1,5 @@
-// app/api/orders/route.ts — v14
+// app/api/orders/route.ts — v15
+// ✅ v14 → v15: след поръчка сървърът сам маркира изоставената количка като завършена.
 // ✅ v13 → v14: GET приема ?lean=1 — връща поръчките БЕЗ order_items (в пъти по-малък отговор и
 //    без JOIN). Ползва го таблото (hooks/useAdminData.ts v21) за бързо първо отваряне; пълният
 //    списък с артикулите идва с втора заявка (без lean). POST е непроменен.
@@ -279,6 +280,18 @@ export async function POST(req: NextRequest) {
         { status: 500 }
       )
     }
+
+    // ✅ Поръчано е → количката на този клиент не получава напомняне (и ако DELETE-ът от
+    //    браузъра не мине). По имейл и по телефон. Грешка тук не спира поръчката.
+    try {
+      const done = { converted: true, updated_at: new Date().toISOString() }
+      if (customer_email) {
+        await supabaseAdmin.from('abandoned_carts').update(done)
+          .eq('email', customer_email.toLowerCase()).eq('converted', false)
+      }
+      await supabaseAdmin.from('abandoned_carts').update(done)
+        .eq('phone', customer_phone).eq('converted', false)
+    } catch (e) { console.error('[orders] cart convert failed:', e) }
 
     // ── Emails (през Amazon SES, подателят идва от Настройки) ───────────────
     // ✅ v13 — поръчката вече Е записана. Каквото и да стане с писмата (шаблон,

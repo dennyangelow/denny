@@ -1,4 +1,7 @@
-// lib/email-templates.ts — v14
+// lib/email-templates.ts — v15
+// ✅ v15: иконата в горната лента е 🥒 за писмата от наръчника за краставици.
+//
+// v14:
 // ✅ v14: линковете към продуктите сочат към /#atlas (секцията на началната е id="atlas";
 //    преди /#products не съществуваше → линкът само отваряше горния край на страницата).
 //
@@ -306,7 +309,7 @@ export async function buildCustomEmail({
   const rawBody  = looksLikeHtml(bodyHtmlTemplate) ? bodyHtmlTemplate : plainToHtml(bodyHtmlTemplate)
   const bodyHtml = substituteVars(rawBody, vars, true)
   const { senderTagline } = await getEmailSettings()
-  const html = wrapper(bodyHtml, await footer(email), senderTagline)
+  const html = wrapper(bodyHtml, await footer(email), senderTagline, guideIcon(slug))
 
   return { subject, html }
 }
@@ -321,11 +324,14 @@ export async function buildCustomEmail({
 // ✅ v9 — добавен solid background-color:#0f1f16 ПРЕДИ linear-gradient-а на
 // header-а — виж бележката в заглавния коментар (gradient-only фон изчезва
 // изцяло в Yahoo/Outlook, бял текст пада върху бял фон = невидим header).
-function wrapper(content: string, footerHtml: string = '', tagline: string = 'Denny Angelow — Агро Консултант') {
+// ✅ v15 — иконата в горната лента следва наръчника
+const guideIcon = (slug?: string) => (slug?.includes('krastavi') ? '🥒' : '🍅')
+
+function wrapper(content: string, footerHtml: string = '', tagline: string = 'Denny Angelow — Агро Консултант', icon: string = '🍅') {
   return `
     <div style="font-family:'DM Sans',sans-serif;max-width:600px;margin:0 auto;color:#1a1a1a;background:#fff;border-radius:16px;overflow:hidden;box-shadow:0 4px 24px rgba(0,0,0,.08)">
       <div style="background-color:#0f1f16;background:linear-gradient(135deg,#0f1f16,#1b4332);padding:28px 32px;text-align:center">
-        <p style="font-size:28px;margin:0">🍅</p>
+        <p style="font-size:28px;margin:0">${icon}</p>
         <p style="color:rgba(255,255,255,.8);font-size:13px;margin:8px 0 0">${tagline}</p>
       </div>
       <div style="padding:28px 32px;font-size:15px;line-height:1.7;color:#374151">
@@ -354,7 +360,7 @@ export async function welcomeEmail({ email, name, slug = 'super-domati' }: Email
   const html = `
     <div style="font-family:'DM Sans',sans-serif;max-width:600px;margin:0 auto;color:#1a1a1a">
       <div style="background-color:#0f1f16;background:linear-gradient(135deg,#0f1f16,#1b4332);padding:28px 32px;text-align:center;border-radius:16px 16px 0 0">
-        <p style="font-size:36px;margin:0">🍅</p>
+        <p style="font-size:36px;margin:0">${guideIcon(slug)}</p>
         <h1 style="color:#fff;font-size:20px;font-weight:800;margin:12px 0 4px">Наръчникът е готов!</h1>
         <p style="color:rgba(255,255,255,.7);font-size:13px;margin:0">Кликни на бутона за да го изтеглиш</p>
       </div>

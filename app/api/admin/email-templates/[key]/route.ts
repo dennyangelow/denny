@@ -1,4 +1,5 @@
-// app/api/admin/email-templates/[key]/route.ts — v2
+// app/api/admin/email-templates/[key]/route.ts — v3
+// ✅ v3: твърде дълъг текст вече връща грешка (преди се отрязваше тихо).
 //
 // ПОПРАВКИ v2 (спрямо v1) — Мега план: свободна библиотека, не 6 фиксирани ключа:
 //   ✅ PATCH вече НЕ изисква ключът да е в TEMPLATE_KEYS — всяка стъпка от
@@ -20,7 +21,7 @@ import { supabaseAdmin } from '@/lib/supabase'
 
 const MAX_KEY_LEN      = 80
 const MAX_SUBJECT_LEN  = 200
-const MAX_BODY_LEN     = 20000
+const MAX_BODY_LEN     = 100000
 const KEY_PATTERN      = /^[a-z0-9_]+$/   // пази се четим/безопасен за URL/DB, без нужда от TEMPLATE_KEYS whitelist
 
 export async function PATCH(
@@ -37,7 +38,11 @@ export async function PATCH(
   }
 
   const subject  = typeof body.subject   === 'string' ? body.subject.trim().slice(0, MAX_SUBJECT_LEN)   : ''
-  const bodyHtml = typeof body.body_html === 'string' ? body.body_html.trim().slice(0, MAX_BODY_LEN) : ''
+  const bodyHtml = typeof body.body_html === 'string' ? body.body_html.trim() : ''
+
+  if (bodyHtml.length > MAX_BODY_LEN) {
+    return NextResponse.json({ error: `Текстът е твърде дълъг (${bodyHtml.length} знака, максимум ${MAX_BODY_LEN}).` }, { status: 400 })
+  }
 
   if (!subject || !bodyHtml) {
     return NextResponse.json({ error: 'Темата и съдържанието (body_html) са задължителни' }, { status: 400 })

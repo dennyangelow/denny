@@ -1,4 +1,10 @@
-// ФАЙЛ: app/api/leads/route.ts — v27
+// ФАЙЛ: app/api/leads/route.ts — v28
+//
+// ПОПРАВКИ v28 (спрямо v27):
+//   ✅ Повторно изтегляне (или втори наръчник) вече получава писмо с линка. Преди: ако човекът
+//      вече е минал през welcome серията, не получаваше нищо.
+//   ✅ Същият наръчник не се праща повторно в рамките на 10 минути.
+//   ✅ last_email_sent_at се записва само при реално изпратено писмо.
 //
 // ПОПРАВКИ v27 (спрямо v26):
 //   ✅ GET приема ?lean=1 — връща само id, email, created_at, subscribed (≈5× по-малък отговор).
@@ -38,12 +44,39 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabase'
 import { rateLimit, getIP } from '@/lib/rate-limit'
-import { welcomeEmail } from '@/lib/email-templates'
+import { welcomeEmail, buildCustomEmail } from '@/lib/email-templates'
 import { sendEmail } from '@/lib/mailer'
 import { serverValidate } from '@/lib/validation'
 import { hasValidMx } from '@/lib/mx-check'
 import { enrollAndRunFirstStep } from '@/lib/automations'
 import { isAdminRequest } from '@/lib/admin-guard'
+
+// ✅ v28 — директно писмо с наръчника (темплейт naruchnik_welcome от библиотеката, ако го има)
+async function sendGuideEmail(leadId: string, email: string, name: string | undefined, slug: string) {
+  const sequence = `naruchnik:${slug}`
+  const { data: recent } = await supabaseAdmin
+    .from('email_logs').select('id')
+    .eq('lead_id', leadId).eq('sequence_name', sequence)
+    .gt('sent_at', new Date(Date.now() - 10 * 60000).toISOString())
+    .limit(1)
+  if (recent && recent.length > 0) return
+
+  const { data: tpl } = await supabaseAdmin
+    .from('email_templates').select('subject, body_html')
+    .eq('template_key', 'naruchnik_welcome').maybeSingle()
+
+  const { subject, html } = tpl?.subject && tpl?.body_html
+    ? await buildCustomEmail({ subjectTemplate: tpl.subject, bodyHtmlTemplate: tpl.body_html, email, name, slug })
+    : await welcomeEmail({ email, name, slug })
+
+  const result = await sendEmail({ to: email, subject, html, unsubscribeEmail: email })
+  const sentAt = new Date().toISOString()
+  await supabaseAdmin.from('email_logs').insert({
+    lead_id: leadId, sequence_name: sequence, step_number: 1, sent_at: sentAt,
+    ses_message_id: result.messageId || null,
+  })
+  await supabaseAdmin.from('leads').update({ last_email_sent_at: sentAt }).eq('id', leadId)
+}
 
 export async function POST(req: NextRequest) {
   const ip = getIP(req)
@@ -132,7 +165,6 @@ export async function POST(req: NextRequest) {
       ...(clip(utm_campaign, 100) ? { utm_campaign: clip(utm_campaign, 100) } : {}),
       downloaded_at:      now,
       subscribed:         !wasUnsubscribed,
-      ...(wasUnsubscribed ? {} : { last_email_sent_at: now }),
       updated_at:         now,
     }
     // GDPR: записваме кога и откъде е дадено съгласието (формите показват уведомление)
@@ -156,34 +188,21 @@ export async function POST(req: NextRequest) {
     }
 
     if (emailSendingEnabled && lead && !wasUnsubscribed) {
-      // ✅ enrollAndRunFirstStep проверява дали има АКТИВЕН workflow за
-      //    'naruchnik_download' — ако да, записва lead-а и праща стъпка 1
-      //    (welcome) веднага синхронно тук, следващите стъпки поема
-      //    hourly tick-а (виж app/api/automations/tick/route.ts).
+      // ✅ Ако нова серия има писмо без забавяне, тя праща наръчника; следващите стъпки
+      //    поема hourly tick-ът. Иначе (вече записан, няма серия, отложена стъпка) —
+      //    пращаме писмото с линка директно.
+      let coveredByWorkflow = false
       try {
-        await enrollAndRunFirstStep('naruchnik_download', lead.id, { naruchnik_slug: slug })
+        coveredByWorkflow = (await enrollAndRunFirstStep('naruchnik_download', lead.id, { naruchnik_slug: slug })).immediate
       } catch (err) {
         console.error('[automations] enrollAndRunFirstStep failed:', err)
       }
 
-      // ── Fallback — старото директно изпращане, само ако workflow-ът
-      //    НЕ е активиран. Премахни целия този блок, щом активираш
-      //    workflow-а трайно от Настройки → Автоматизации.
-      const { count: activeWorkflowCount } = await supabaseAdmin
-        .from('workflows')
-        .select('id', { count: 'exact', head: true })
-        .eq('trigger_type', 'naruchnik_download')
-        .eq('active', true)
-
-      if (!activeWorkflowCount) {
-        const { subject, html } = await welcomeEmail({ email: cleanEmail, name: upsertName ?? undefined, slug })
+      if (!coveredByWorkflow) {
         try {
-          await sendEmail({ to: cleanEmail, subject, html })
-          await supabaseAdmin.from('email_logs').insert({
-            lead_id: lead.id, sequence_name: 'naruchnik', step_number: 1, sent_at: now,
-          })
+          await sendGuideEmail(lead.id, cleanEmail, upsertName ?? undefined, slug)
         } catch (err) {
-          console.error('[sendEmail welcome fallback]', err)
+          console.error('[leads] guide email failed:', err)
         }
       }
     }

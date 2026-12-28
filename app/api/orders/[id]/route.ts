@@ -1,4 +1,10 @@
-// app/api/orders/[id]/route.ts — v9
+// app/api/orders/[id]/route.ts — v10
+// ✅ v9 → v10:
+//   • shipped_at/delivered_at се записват само при СМЯНА на статуса (преди всяко
+//     повторно запазване ги нулираше и напомнянията тръгваха наново).
+//   • Писмото "изпратена" тръгва при смяна към "shipped" — със или без номер. Ако
+//     номерът се добави/смени по-късно, праща се ново писмо с него.
+//   • Едно и също писмо не се праща два пъти.
 // ✅ v8 → v9: audit log за tracking писмото (при "изпратена"), в същата
 //    transactional_email_logs таблица като потвърждението/админ известието
 //    (app/api/orders/route.ts v11). Изисква SQL миграцията от чата.
@@ -138,18 +144,38 @@ export async function PATCH(
     // ── 2. STATUS / TRACKING UPDATE режим ────────────────────────────────────
     const updates: Record<string, any> = {}
 
-    if (body.status !== undefined)          updates.status          = body.status
+    if (body.status !== undefined) {
+      if (typeof body.status !== 'string' || !/^[a-z_]{2,30}$/.test(body.status)) {
+        return NextResponse.json({ error: 'Невалиден статус' }, { status: 400 })
+      }
+      updates.status = body.status
+    }
     if (body.payment_status !== undefined)  updates.payment_status  = body.payment_status
     if (body.tracking_number !== undefined) updates.tracking_number = body.tracking_number ? String(body.tracking_number).trim().slice(0, 60) : null
     if (body.courier !== undefined && Object.keys(COURIER_LABELS).includes(body.courier)) updates.courier = body.courier
-
-    if (body.status === 'shipped')   updates.shipped_at   = new Date().toISOString()
-    if (body.status === 'delivered') updates.delivered_at = new Date().toISOString()
 
     updates.updated_at = new Date().toISOString()
 
     if (Object.keys(updates).length === 1) {
       return NextResponse.json({ success: true })
+    }
+
+    // Предишното състояние — за да различим реална смяна от повторно запазване
+    const { data: prev, error: prevError } = await supabaseAdmin
+      .from('orders')
+      .select('status, tracking_number, shipped_at, delivered_at')
+      .eq('id', orderId)
+      .single()
+    if (prevError || !prev) {
+      return NextResponse.json({ error: 'Поръчката не е намерена' }, { status: 404 })
+    }
+
+    const becameShipped = body.status === 'shipped' && !['shipped', 'delivered'].includes(prev.status)
+    if (becameShipped || (body.status === 'shipped' && !prev.shipped_at)) {
+      updates.shipped_at = new Date().toISOString()
+    }
+    if (body.status === 'delivered' && (prev.status !== 'delivered' || !prev.delivered_at)) {
+      updates.delivered_at = new Date().toISOString()
     }
 
     const { data, error } = await supabaseAdmin
@@ -161,9 +187,21 @@ export async function PATCH(
 
     if (error) throw error
 
-    // Tracking имейл при shipped (през Amazon SES, подателят от Настройки)
-    // ✅ v9 — логваме опита в transactional_email_logs, успех или грешка.
-    if (body.status === 'shipped' && data.customer_email && body.tracking_number) {
+    // Писмо "изпратена": при смяна към shipped или при нов номер за проследяване
+    const newNumber = data.status === 'shipped' && !!updates.tracking_number
+      && updates.tracking_number !== prev.tracking_number
+
+    let shouldSend = !!data.customer_email && (newNumber || becameShipped)
+    if (shouldSend && !newNumber) {
+      // върната и пак маркирана "изпратена" → не повтаряме вече пратено писмо
+      const { data: sentBefore } = await supabaseAdmin
+        .from('transactional_email_logs').select('id')
+        .eq('order_id', orderId).eq('kind', 'tracking').eq('success', true)
+        .limit(1)
+      if (sentBefore && sentBefore.length > 0) shouldSend = false
+    }
+
+    if (shouldSend) {
       const courierLabel = data.courier === 'speedy' ? 'Спиди' : 'Еконт'
       const trackingSubject = `🚚 Поръчка ${String(data.order_number ?? '').replace(/[\r\n]/g, ' ')} е изпратена`
       const trackingHtml = `
@@ -175,10 +213,10 @@ export async function PATCH(
             <div style="padding:28px;border:1px solid #eee;border-top:none;border-radius:0 0 12px 12px">
               <p>Здравей, <strong>${esc(data.customer_name)}</strong>!</p>
               <p>Поръчка <strong>${esc(data.order_number)}</strong> беше изпратена с <strong>${esc(courierLabel)}</strong>.</p>
-              <div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:10px;padding:16px;margin:16px 0;text-align:center">
+              ${data.tracking_number ? `<div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:10px;padding:16px;margin:16px 0;text-align:center">
                 <p style="font-size:12px;font-weight:700;color:#15803d;text-transform:uppercase;margin:0 0 6px">Номер за проследяване</p>
-                <p style="font-size:20px;font-weight:900;color:#166534;font-family:monospace;margin:0">${esc(updates.tracking_number)}</p>
-              </div>
+                <p style="font-size:20px;font-weight:900;color:#166534;font-family:monospace;margin:0">${esc(data.tracking_number)}</p>
+              </div>` : ''}
               <p style="color:#6b7280;font-size:13px">Доставката е 1-2 работни дни за цяла България.</p>
             </div>
           </div>

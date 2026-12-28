@@ -1,4 +1,9 @@
-// app/api/carts/track/route.ts — v2
+// app/api/carts/track/route.ts — v3
+//
+// ✅ v3 (ендпойнтът е публичен, а напомнянията вече се пращат автоматично):
+//   • Ако напомняне е пратено през последните 7 дни, редакция на количката НЕ пуска ново.
+//   • Линкове се махат от име и имена на продукти (да не се праща спам от твое име).
+//   • От артикулите се пазят само име, брой и цена.
 //
 // POST — upsert на "чернова" количка веднага щом клиентът въведе валиден
 //        имейл в checkout формата, докато все още пише (преди submit).
@@ -11,10 +16,8 @@
 //   • name/phone/items/total се ограничават (v1: приемаше всякакъв размер на JSON).
 //   • Остава "best effort": грешка тук никога не чупи checkout-а (отговор 200).
 //
-// ⚠️ Към момента НЯМА cron, който праща напомняния за изоставени колички, затова
-//    данните само се събират. Ако по-късно добавиш такъв, пращай напомняния само
-//    към адреси, за които има съгласие (GDPR) — иначе този публичен ендпойнт ще
-//    може да се ползва за изпращане на писма до чужди адреси.
+// ⚠️ Напомнянията се пращат от lib/automations.ts (тригер "Количка, изоставена >2ч").
+//    Пълната защита срещу въвеждане на чужд имейл е отметка за съгласие в checkout-а (етап 3).
 
 import { NextRequest, NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabase'
@@ -22,7 +25,16 @@ import { rateLimit, getIP } from '@/lib/rate-limit'
 
 const EMAIL_RE   = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/
 const MAX_ITEMS  = 50
-const MAX_JSON   = 20_000   // символа в сериализирания списък с артикули
+const REMINDER_COOLDOWN_MS = 7 * 86400000
+
+const stripLinks = (v: unknown, max: number) =>
+  String(v ?? '')
+    .replace(/(https?:\/\/|www\.)\S*/gi, '')
+    .replace(/\b[a-z0-9-]+(\.[a-z0-9-]+)*\.(com|net|org|info|bg|eu|ru|xyz|top|io|ly|me|cc|co|click|link|shop|online|site|biz)\b\S*/gi, '')
+    .replace(/[\u0000-\u001f\u007f]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, max)
 
 function cleanEmail(v: unknown): string | null {
   if (typeof v !== 'string') return null
@@ -43,14 +55,22 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Невалиден имейл' }, { status: 400 })
     }
 
-    const name  = typeof body.name  === 'string' ? body.name.trim().slice(0, 120)  : null
+    const name  = typeof body.name  === 'string' ? stripLinks(body.name, 80)         : null
     const phone = typeof body.phone === 'string' ? body.phone.trim().slice(0, 40)  : null
 
-    let items: unknown[] = Array.isArray(body.items) ? body.items.slice(0, MAX_ITEMS) : []
-    if (JSON.stringify(items).length > MAX_JSON) items = []
+    const items = (Array.isArray(body.items) ? body.items.slice(0, MAX_ITEMS) : []).map((i: any) => ({
+      product_name: stripLinks(i?.product_name, 160) || 'Продукт',
+      quantity:     Math.min(1000, Math.max(1, Math.round(Number(i?.quantity)) || 1)),
+      unit_price:   Number(i?.unit_price) >= 0 && Number(i.unit_price) <= 100000 ? Number(i.unit_price) : 0,
+    }))
 
     const totalNum = Number(body.total)
     const total = Number.isFinite(totalNum) && totalNum >= 0 && totalNum <= 1_000_000 ? totalNum : 0
+
+    const { data: existing } = await supabaseAdmin
+      .from('abandoned_carts').select('reminded_at').eq('email', email).maybeSingle()
+    const remindedRecently = !!existing?.reminded_at
+      && Date.now() - new Date(existing.reminded_at).getTime() < REMINDER_COOLDOWN_MS
 
     const { error } = await supabaseAdmin
       .from('abandoned_carts')
@@ -63,7 +83,8 @@ export async function POST(req: NextRequest) {
           total,
           updated_at: new Date().toISOString(),
           converted:  false,
-          reminded_at: null, // нов draft при промяна на количката → нов шанс за reminder
+          // нов шанс за напомняне — само ако последното е отпреди повече от 7 дни
+          ...(remindedRecently ? {} : { reminded_at: null }),
         },
         { onConflict: 'email' }
       )

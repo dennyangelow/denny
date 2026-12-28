@@ -1,4 +1,5 @@
-// app/api/automations/tick/route.ts — v3
+// app/api/automations/tick/route.ts — v4
+// ✅ v3 → v4: до 150 писма на пускане (processDueEnrollments спира сам след ~45 сек).
 // ✅ v2 → v3: maxDuration = 60. Един tick праща до 30 писма (по ~150 мс пауза + SES) и
 //    сканира поръчки/колички — при кратък лимит на функцията процесът можеше да бъде
 //    прекъснат по средата. Нищо друго не е променено.
@@ -34,7 +35,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
 
-  const result = await processDueEnrollments()
+  const result = await processDueEnrollments(150)
 
   return NextResponse.json({
     success: true,

@@ -155,7 +155,7 @@ export function EmailStatsTab() {
       <div style={{ marginBottom: 20, display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, flexWrap: 'wrap' }}>
         <div>
           <h1 style={{ fontSize: 22, fontWeight: 700, color: 'var(--text)', letterSpacing: '-.02em', margin: 0 }}>Email статистики</h1>
-          <p style={{ fontSize: 13, color: 'var(--muted)', marginTop: 2 }}>Последните 90 дни · автоматично от Amazon SES webhook</p>
+          <p style={{ fontSize: 13, color: 'var(--muted)', marginTop: 2 }}>Последните 90 дни · отваряния и кликове от доставчика на имейли</p>
         </div>
         {/* ✅ v4 — ръчен refresh бутон, за по-бърза проверка след toggle в Automations таба */}
         <button
@@ -223,7 +223,7 @@ export function EmailStatsTab() {
           <StatCard label="Завършени поръчки" value={data.abandonedCarts.converted} color="#16a34a" />
           <StatCard label="Conversion rate" value={`${data.abandonedCarts.conversionRate}%`} color="#16a34a" />
           <StatCard label="Получили reminder" value={data.abandonedCarts.reminded} color="#f59e0b" />
-          <StatCard label="Чакат (< 2ч)" value={data.abandonedCarts.pending} color="#6b7280" />
+          <StatCard label="Без напомняне" value={data.abandonedCarts.pending} color="#6b7280" />
         </div>
       </div>
     </div>

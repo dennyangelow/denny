@@ -1,6 +1,9 @@
-// app/api/automations/workflows/route.ts — v1
+// app/api/automations/workflows/route.ts — v2
+// ✅ v2: броячите са точни и при над 1000 записвания (броят се в базата).
 import { NextRequest, NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabase'
+
+export const dynamic = 'force-dynamic'
 
 export async function GET() {
   const { data: workflows, error } = await supabaseAdmin
@@ -10,16 +13,20 @@ export async function GET() {
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 })
 
-  const ids = (workflows || []).map(w => w.id)
-  const { data: enrollments } = ids.length
-    ? await supabaseAdmin.from('workflow_enrollments').select('workflow_id, status').in('workflow_id', ids)
-    : { data: [] as { workflow_id: string; status: string }[] }
+  const count = async (workflowId: string, status: string) => {
+    const { count } = await supabaseAdmin
+      .from('workflow_enrollments').select('id', { count: 'exact', head: true })
+      .eq('workflow_id', workflowId).eq('status', status)
+    return count ?? 0
+  }
 
   const stats: Record<string, { active: number; completed: number; exited: number }> = {}
-  ;(enrollments || []).forEach(e => {
-    if (!stats[e.workflow_id]) stats[e.workflow_id] = { active: 0, completed: 0, exited: 0 }
-    stats[e.workflow_id][e.status as 'active' | 'completed' | 'exited']++
-  })
+  await Promise.all((workflows || []).map(async w => {
+    const [active, completed, exited] = await Promise.all([
+      count(w.id, 'active'), count(w.id, 'completed'), count(w.id, 'exited'),
+    ])
+    stats[w.id] = { active, completed, exited }
+  }))
 
   const result = (workflows || []).map((w: any) => ({
     ...w,

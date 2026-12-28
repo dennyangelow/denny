@@ -1,5 +1,9 @@
 'use client'
-// app/admin/components/AutomationsTab.tsx — v7
+// app/admin/components/AutomationsTab.tsx — v8
+//
+// ПОПРАВКИ v8:
+//   ✅ "За кой наръчник" при тригер "Изтегли наръчник" (trigger_config.naruchnik_slug).
+//   ✅ Смяна на редактирания workflow вече зарежда неговите данни (преди оставаха старите).
 //
 // ПОПРАВКИ v7 (спрямо v6):
 //   ✅ Нов тригер order_delivered — "🔁 Доставена поръчка (повторна покупка)" (lib/automations.ts v11).
@@ -62,6 +66,7 @@ import { TEMPLATE_KEYS } from '@/lib/email-template-keys'
 //    Добавяй нов темплейт САМО там + в lib/automations.ts TEMPLATE_REGISTRY.
 const TEMPLATE_OPTIONS = TEMPLATE_KEYS.map(t => ({ key: t.key, label: t.label }))
 type TplOption = { key: string; label: string }
+type GuideOption = { slug: string; title: string }
 
 const TRIGGER_OPTIONS = [
   { value: 'naruchnik_download', label: '📗 Изтегли наръчник', ready: true },
@@ -259,7 +264,7 @@ function StepEditor({ steps, onChange, pollTrigger = false, templateOptions }: {
   )
 }
 
-function WorkflowEditor({ workflow, onSaved, onCancel, templateOptions }: { workflow: Workflow; onSaved: () => void; onCancel: () => void; templateOptions: TplOption[] }) {
+function WorkflowEditor({ workflow, onSaved, onCancel, templateOptions, guides }: { workflow: Workflow; onSaved: () => void; onCancel: () => void; templateOptions: TplOption[]; guides: GuideOption[] }) {
   const [wf, setWf]         = useState<Workflow>(workflow)
   const [saving, setSaving] = useState(false)
   const isNew = !wf.id
@@ -337,6 +342,26 @@ function WorkflowEditor({ workflow, onSaved, onCancel, templateOptions }: { work
           )}
         </div>
       </div>
+
+      {wf.trigger_type === 'naruchnik_download' && (
+        <div style={{ marginBottom: 14 }}>
+          <label style={{ fontSize: 11, fontWeight: 700, color: '#6b7280', display: 'block', marginBottom: 4 }}>За кой наръчник</label>
+          <select
+            value={wf.trigger_config?.naruchnik_slug || ''}
+            onChange={e => setWf({ ...wf, trigger_config: { ...(wf.trigger_config || {}), naruchnik_slug: e.target.value } })}
+            style={inp}
+          >
+            <option value="">Всички наръчници</option>
+            {guides.map(g => <option key={g.slug} value={g.slug}>{g.title}</option>)}
+            {wf.trigger_config?.naruchnik_slug && !guides.some(g => g.slug === wf.trigger_config.naruchnik_slug) && (
+              <option value={wf.trigger_config.naruchnik_slug}>{wf.trigger_config.naruchnik_slug}</option>
+            )}
+          </select>
+          <div style={{ fontSize: 11, color: '#6b7280', marginTop: 5 }}>
+            Ако текстовете са за домати, избери доматения наръчник — така хората с краставици няма да ги получават.
+          </div>
+        </div>
+      )}
 
       <label style={{ fontSize: 11, fontWeight: 700, color: '#6b7280', display: 'block', marginBottom: 6 }}>Стъпки (имейли)</label>
       <StepEditor
@@ -480,6 +505,17 @@ export function AutomationsTab() {
   const [tick, setTick]         = useState<LastTick | null>(null)
   const [running, setRunning]   = useState(false)
   const [tplOptions, setTplOptions] = useState<TplOption[]>(TEMPLATE_OPTIONS)
+  const [guides, setGuides]         = useState<GuideOption[]>([])
+
+  const loadGuides = useCallback(async () => {
+    try {
+      const res = await fetch('/api/admin/naruchnici', { credentials: 'include', cache: 'no-store' })
+      const data = await res.json()
+      if (Array.isArray(data)) {
+        setGuides(data.filter((g: any) => g.slug).map((g: any) => ({ slug: String(g.slug), title: String(g.title || g.slug) })))
+      }
+    } catch { /* остава "Всички наръчници" */ }
+  }, [])
 
   const loadHealth = useCallback(async () => {
     try {
@@ -529,7 +565,7 @@ export function AutomationsTab() {
     }
   }, [])
 
-  useEffect(() => { load(); loadHealth(); loadTemplates() }, [load, loadHealth, loadTemplates])
+  useEffect(() => { load(); loadHealth(); loadTemplates(); loadGuides() }, [load, loadHealth, loadTemplates, loadGuides])
 
   return (
     <div style={{ padding: '16px 14px' }}>
@@ -549,6 +585,8 @@ export function AutomationsTab() {
 
       {editing && (
         <WorkflowEditor
+          key={editing.id || 'new'}
+          guides={guides}
           workflow={editing}
           onCancel={() => setEditing(null)}
           onSaved={() => { setEditing(null); load() }}
