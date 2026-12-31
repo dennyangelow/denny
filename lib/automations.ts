@@ -649,7 +649,7 @@ async function runStep(enr: EnrollmentRow): Promise<{ sent: boolean; error?: str
   // webhook-ът (Open/Click) да мачва ТОЧНО това писмо, не "последното".
   let messageId: string | undefined
   try {
-    const result = await sendEmail({ to: email, subject, html, unsubscribeEmail: email })
+    const result = await sendEmail({ to: email, subject, html, unsubscribeEmail: email, ref: `workflow:${enr.workflow_id}:${step.step_number}`, tag: enr.context?.cart_id ? 'cart' : enr.context?.order_id ? 'post_order' : 'guide_series' })
     messageId = result.messageId
   } catch (sendErr: any) {
     // Лимит или грешна настройка: отлагаме с 1 час, без да хабим опит

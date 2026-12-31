@@ -1,4 +1,7 @@
-// app/api/carts/track/route.ts — v3
+// app/api/carts/track/route.ts — v4
+//
+// v4: количка се пази и само с ТЕЛЕФОН (повечето клиенти не пишат имейл).
+//     Иска: supabase-carts-phone.sql (email вече не е задължителен).
 //
 // ✅ v3 (ендпойнтът е публичен, а напомнянията вече се пращат автоматично):
 //   • Ако напомняне е пратено през последните 7 дни, редакция на количката НЕ пуска ново.
@@ -22,6 +25,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabase'
 import { rateLimit, getIP } from '@/lib/rate-limit'
+import { mobilePhone } from '@/lib/phone'
 
 const EMAIL_RE   = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/
 const MAX_ITEMS  = 50
@@ -51,12 +55,12 @@ export async function POST(req: NextRequest) {
 
     const body = await req.json().catch(() => ({}))
     const email = cleanEmail(body?.email)
-    if (!email) {
-      return NextResponse.json({ error: 'Невалиден имейл' }, { status: 400 })
+    const phone = mobilePhone(body?.phone)
+    if (!email && !phone) {
+      return NextResponse.json({ error: 'Няма валиден имейл или телефон' }, { status: 400 })
     }
 
     const name  = typeof body.name  === 'string' ? stripLinks(body.name, 80)         : null
-    const phone = typeof body.phone === 'string' ? body.phone.trim().slice(0, 40)  : null
 
     const items = (Array.isArray(body.items) ? body.items.slice(0, MAX_ITEMS) : []).map((i: any) => ({
       product_name: stripLinks(i?.product_name, 160) || 'Продукт',
@@ -67,27 +71,35 @@ export async function POST(req: NextRequest) {
     const totalNum = Number(body.total)
     const total = Number.isFinite(totalNum) && totalNum >= 0 && totalNum <= 1_000_000 ? totalNum : 0
 
-    const { data: existing } = await supabaseAdmin
-      .from('abandoned_carts').select('reminded_at').eq('email', email).maybeSingle()
+    // Същият човек = същият имейл, а ако няма такъв ред — същият телефон (без да вземем чужд имейл)
+    const find = async (column: 'email' | 'phone', value: string) => {
+      const { data } = await supabaseAdmin.from('abandoned_carts')
+        .select('id, email, reminded_at').eq(column, value)
+        .order('updated_at', { ascending: false }).limit(1)
+      return data?.[0] || null
+    }
+    let existing = email ? await find('email', email) : null
+    if (!existing && phone) {
+      const byPhone = await find('phone', phone)
+      if (byPhone && (!email || !byPhone.email)) existing = byPhone
+    }
     const remindedRecently = !!existing?.reminded_at
       && Date.now() - new Date(existing.reminded_at).getTime() < REMINDER_COOLDOWN_MS
 
-    const { error } = await supabaseAdmin
-      .from('abandoned_carts')
-      .upsert(
-        {
-          email,
-          name:       name || null,
-          phone:      phone || null,
-          items,
-          total,
-          updated_at: new Date().toISOString(),
-          converted:  false,
-          // нов шанс за напомняне — само ако последното е отпреди повече от 7 дни
-          ...(remindedRecently ? {} : { reminded_at: null }),
-        },
-        { onConflict: 'email' }
-      )
+    const row = {
+      ...(email ? { email } : {}),
+      ...(name  ? { name }  : {}),
+      ...(phone ? { phone } : {}),
+      items,
+      total,
+      updated_at: new Date().toISOString(),
+      converted:  false,
+      // нов шанс за напомняне — само ако последното е отпреди повече от 7 дни
+      ...(remindedRecently ? {} : { reminded_at: null }),
+    }
+    const { error } = existing
+      ? await supabaseAdmin.from('abandoned_carts').update(row).eq('id', existing.id)
+      : await supabaseAdmin.from('abandoned_carts').insert({ email: null, ...row })
 
     if (error) throw error
     return NextResponse.json({ success: true })

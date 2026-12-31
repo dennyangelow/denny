@@ -6,6 +6,9 @@ import { TEMPLATES } from '@/lib/landing'
 
 const no = (error: string, status = 400) => NextResponse.json({ error }, { status })
 
+export const dynamic = 'force-dynamic'   // без кеш: админът винаги вижда последното
+export const fetchCache = 'force-no-store'   // Next кешира заявките към Supabase — без това се виждат стари данни
+
 export async function GET(req: NextRequest) {
   if (!(await isAdminRequest(req))) return no('Неоторизиран достъп', 401)
   const since = new Date(Date.now() - 30 * 86400000).toISOString()

@@ -44,7 +44,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabase'
 import { rateLimit, getIP } from '@/lib/rate-limit'
-import { welcomeEmail, buildCustomEmail } from '@/lib/email-templates'
+import { renderGuideEmail, isEnabled } from '@/lib/system-emails'
 import { sendEmail } from '@/lib/mailer'
 import { serverValidate } from '@/lib/validation'
 import { hasValidMx } from '@/lib/mx-check'
@@ -53,6 +53,7 @@ import { isAdminRequest } from '@/lib/admin-guard'
 
 // ✅ v28 — директно писмо с наръчника (темплейт naruchnik_welcome от библиотеката, ако го има)
 async function sendGuideEmail(leadId: string, email: string, name: string | undefined, slug: string) {
+  if (!(await isEnabled('guide_delivery'))) return
   const sequence = `naruchnik:${slug}`
   const { data: recent } = await supabaseAdmin
     .from('email_logs').select('id')
@@ -61,15 +62,9 @@ async function sendGuideEmail(leadId: string, email: string, name: string | unde
     .limit(1)
   if (recent && recent.length > 0) return
 
-  const { data: tpl } = await supabaseAdmin
-    .from('email_templates').select('subject, body_html')
-    .eq('template_key', 'naruchnik_welcome').maybeSingle()
+  const { subject, html } = await renderGuideEmail({ email, name, slug })
 
-  const { subject, html } = tpl?.subject && tpl?.body_html
-    ? await buildCustomEmail({ subjectTemplate: tpl.subject, bodyHtmlTemplate: tpl.body_html, email, name, slug })
-    : await welcomeEmail({ email, name, slug })
-
-  const result = await sendEmail({ to: email, subject, html, unsubscribeEmail: email })
+  const result = await sendEmail({ to: email, subject, html, unsubscribeEmail: email, tag: 'guide', ref: sequence })
   const sentAt = new Date().toISOString()
   await supabaseAdmin.from('email_logs').insert({
     lead_id: leadId, sequence_name: sequence, step_number: 1, sent_at: sentAt,

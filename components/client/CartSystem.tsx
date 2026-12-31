@@ -1,5 +1,8 @@
 'use client'
-// components/client/CartSystem.tsx — v14
+// components/client/CartSystem.tsx — (+ колички само с телефон) v16
+// ✅ v16: имейлът е след офиса на Еконт (по желание); при фактура се мести в нея и е задължителен.
+//    Абонамент за подобни продукти с възможност за отказ (чл. 261, ал. 2 ЗЕС).
+// ✅ v15: подсказка при сгрешен домейн на имейла.
 // ✅ v14: поръчката получава източник и когато линкът няма UTM (referrer / приложение / първи досег до 30 дни) —
 //    виж lib/traffic-source.ts. Явните UTM имат предимство, както досега.
 // ✅ НОВО: cart:add event listener → OwnProduktClient изпраща CartItem директно
@@ -13,6 +16,8 @@ import React, { useState, useCallback, useEffect, useRef, useMemo } from 'react'
 import { createPortal } from 'react-dom'
 import Image from 'next/image'
 import { resolveOrderSource } from '@/lib/traffic-source'
+import { mobilePhone } from '@/lib/phone'
+import { EmailTypoHint } from '@/components/client/EmailTypoHint'
 
 // ✅ ФИКС: 'Outfit' беше регистриран тук, но CartHeaderButton (винаги видим в
 //    header-а на ВСЯКА страница) живее в същия модул — затова Outfit се
@@ -1550,6 +1555,7 @@ function CartDrawer({
   const [econtOfficeCode, setEcontOfficeCode] = useState(saved?.econt?.office.code ?? '') // "1234"
   const [econt, setEcont]             = useState(saved?.econt)
   const [remember, setRemember]       = useState(true)
+  const [optOut, setOptOut]           = useState(false)   // „Не искам имейли с оферти“
   const [prefilled, setPrefilled]     = useState(!!saved)
   const [pickerKey, setPickerKey]     = useState(0)
   const forgetCustomer = () => {
@@ -1557,6 +1563,7 @@ function CartDrawer({
     setForm(f => ({ ...f, name: '', phone: '', email: '' }))
     setEcontCity(''); setEcontOffice(''); setEcontOfficeCode(''); setEcont(undefined)
     setInvoice({ type: 'none' })
+    setOptOut(false)
     setPrefilled(false); setPickerKey(k => k + 1)
   }
   const [invoice, setInvoice]         = useState<InvoiceData>(saved?.invoice ?? { type: 'none' })
@@ -1569,14 +1576,15 @@ function CartDrawer({
   useEffect(() => {
     const email = form.email.trim().toLowerCase()
     const isValidEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
-    if (step !== 'checkout' || !isValidEmail || items.length === 0) return
+    // Достатъчен е телефон ИЛИ имейл (повечето клиенти не пишат имейл)
+    if (step !== 'checkout' || (!isValidEmail && !mobilePhone(form.phone)) || items.length === 0) return
 
     const timeoutId = setTimeout(() => {
       fetch('/api/carts/track', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          email,
+          email: isValidEmail ? email : null,
           name: form.name.trim() || null,
           phone: form.phone.trim() || null,
           items: items.map(i => ({
@@ -1710,6 +1718,28 @@ function CartDrawer({
   }
   const dedupedCrossAndBundle = dedupeByReward([...crossSellOffers, ...bundleOffers])
 
+  // Едно поле за имейл, показвано на едно от двете места (виж по-долу)
+  const emailField = (required: boolean) => (
+    <>
+      <input className="cart-input" type="email" autoComplete="email" aria-label="Имейл"
+        placeholder={required ? 'Имейл * (там получаваш фактурата)' : 'Имейл (по желание)'}
+        value={form.email} onChange={e => setForm(f => ({ ...f, email: e.target.value }))}
+        style={{ marginBottom: 0 }} />
+      <EmailTypoHint email={form.email} onAccept={email => setForm(f => ({ ...f, email }))} />
+      {!form.email.trim() ? (
+        !required && <div style={{ marginTop: 5, fontSize: 11.5, color: '#64748b' }}>Ако искаш детайлите на поръчката и на имейл.</div>
+      ) : (
+        <div style={{ marginTop: 6, fontSize: 11.5, color: '#64748b', lineHeight: 1.5 }}>
+          Понякога ще ти пращаме съвети и оферти за подобни продукти.
+          <label style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 3, cursor: 'pointer' }}>
+            <input type="checkbox" checked={optOut} onChange={e => setOptOut(e.target.checked)} />
+            Не искам такива имейли
+          </label>
+        </div>
+      )}
+    </>
+  )
+
   const handleOrder = async () => {
     if (!form.name.trim() || !form.phone.trim()) {
       setError('Моля попълни имена и телефон.'); return
@@ -1727,6 +1757,13 @@ function CartDrawer({
       if (!invoice.person_names?.trim() || !invoice.person_egn?.trim() || !invoice.person_address?.trim()) {
         setError('За фактура на физ. лице: попълни три имена, ЕГН и адрес.'); return
       }
+    }
+    const email = form.email.trim()
+    if (invoice.type !== 'none' && !email) {
+      setError('За фактура въведи имейл — там ще я получиш.'); return
+    }
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+      setError(invoice.type !== 'none' ? 'Провери имейла — изглежда непълен.' : 'Провери имейла или изтрий полето — не е задължително.'); return
     }
     setSubmitting(true); setError('')
     try {
@@ -1767,6 +1804,8 @@ function CartDrawer({
         body: JSON.stringify({
           customer_name: form.name.trim(), customer_phone: form.phone.trim(),
           customer_email: form.email.trim() || null,
+          marketing_consent: !!form.email.trim() && !optOut,
+          marketing_optout:  !!form.email.trim() && optOut,
           customer_city: econtCity,
           customer_address: econtOffice,
           customer_notes: notesValue,
@@ -2208,8 +2247,7 @@ function CartDrawer({
               <div style={{ marginBottom: 13 }}>
                 <div style={{ fontSize: 10.5, fontWeight: 800, color: '#94a3b8', letterSpacing: '0.08em', textTransform: 'uppercase' as const, marginBottom: 8 }}>👤 Данни за получателя</div>
                 <input className="cart-input" placeholder="Три имена *" value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))} autoComplete="name" />
-                <input className="cart-input" placeholder="Телефон *" type="tel" value={form.phone} onChange={e => setForm(f => ({ ...f, phone: e.target.value }))} autoComplete="tel" />
-                <input className="cart-input" placeholder="Имейл (за проследяване на поръчката)" type="email" value={form.email} onChange={e => setForm(f => ({ ...f, email: e.target.value }))} autoComplete="email" style={{ marginBottom: 0 }} />
+                <input className="cart-input" placeholder="Телефон *" type="tel" value={form.phone} onChange={e => setForm(f => ({ ...f, phone: e.target.value }))} autoComplete="tel" style={{ marginBottom: 0 }} />
               </div>
 
               {/* Офис Еконт */}
@@ -2233,6 +2271,9 @@ function CartDrawer({
                   Запомни ме за следващата поръчка
                 </label>
               </div>
+
+              {/* Имейл — по желание; при фактура полето е вътре в нея */}
+              {invoice.type === 'none' && <div style={{ marginBottom: 13 }}>{emailField(false)}</div>}
 
               {/* Бележки */}
               <div style={{ marginBottom: 12 }}>
@@ -2321,6 +2362,8 @@ function CartDrawer({
 
                     {/* Полета */}
                     <div style={{ padding: '14px 14px 10px' }}>
+
+                      <div style={{ marginBottom: 10 }}>{emailField(true)}</div>
 
                       {invoice.type === 'company' && (
                         <>

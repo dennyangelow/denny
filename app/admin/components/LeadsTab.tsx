@@ -1,5 +1,7 @@
 'use client'
-// app/admin/components/LeadsTab.tsx — v15
+// app/admin/components/LeadsTab.tsx — v16
+// ✅ v16: вижда се кой има съгласие за оферти (значка, филтър, CSV); броят в Broadcast
+//    прозореца вече е същият, до който сървърът реално изпраща (активни СЪС съгласие).
 // ✅ v15: (1) след "Отпиши" редът веднага става "Отписан" (преди оставаше "Активен" до презареждане);
 //    (2) графиката "Нови абонати" брои по БГ дати — leads между 00:00 и 02:00/03:00 БГ не се броят за "вчера".
 // ✅ v14: (1) броят в broadcast прозореца за таг се смята по тага, а не по текущите
@@ -35,6 +37,8 @@ import { toast } from '@/components/ui/Toast'
 import { toBulgarianDateStr } from './rangeUtils'
 
 const PAGE_SIZE = 25
+
+const hasConsent = (l: Lead) => !!(l as Lead & { consent_at?: string | null }).consent_at
 
 const SLUG_EMOJI: Record<string, string> = {
   'super-domati':         '🍅',
@@ -77,7 +81,7 @@ function HandbookBar({ slug, count, max, total }: { slug: string; count: number;
 
 export function LeadsTab({ leads, onSyncStateChange }: Props) {
   const [search,        setSearch]        = useState('')
-  const [filter,        setFilter]        = useState<'all' | 'subscribed' | 'unsubscribed'>('all')
+  const [filter,        setFilter]        = useState<'all' | 'subscribed' | 'consented' | 'unsubscribed'>('all')
   const [slugFilter,    setSlugFilter]    = useState('')
   const [multiFilter,   setMultiFilter]   = useState(false)
   const [selectedTag,   setSelectedTag]   = useState('')
@@ -182,10 +186,16 @@ export function LeadsTab({ leads, onSyncStateChange }: Props) {
 
   const subscribed = useMemo(() => uniqueLeads.filter(l=>l.subscribed), [uniqueLeads])
 
+  // Само на тях сървърът праща кампании (виж /api/leads/broadcast)
+  const consented = useMemo(() => subscribed.filter(hasConsent), [subscribed])
+  // Лекият (първоначален) списък няма колоната за съгласие → изчакваме пълния
+  const consentLoaded = useMemo(() => !leads.length || leads.some(l => 'consent_at' in l), [leads])
+  const recipients = selectedTag ? consented.filter(l => getTags(l).includes(selectedTag)) : consented
+
   const filtered = useMemo(() => {
     const q = search.toLowerCase().trim()
     return uniqueLeads
-      .filter(l => filter==='all' ? true : filter==='subscribed' ? l.subscribed : !l.subscribed)
+      .filter(l => filter==='all' ? true : filter==='subscribed' ? l.subscribed : filter==='consented' ? l.subscribed && hasConsent(l) : !l.subscribed)
       .filter(l => !selectedTag || getTags(l).includes(selectedTag))
       .filter(l => !slugFilter  || (emailToSlugs.get(l.email)?.has(slugFilter)??false))
       .filter(l => !multiFilter || multiEmails.has(l.email))
@@ -207,11 +217,11 @@ export function LeadsTab({ leads, onSyncStateChange }: Props) {
 
   const exportCSV = () => {
     const rows = [
-      ['Имейл','Имена','Телефон','Наръчници','Статус','Тагове','UTM Source','Дата'],
+      ['Имейл','Имена','Телефон','Наръчници','Статус','Съгласие','Тагове','UTM Source','Дата'],
       ...filtered.map(l => [
         l.email, l.name||'', l.phone||'',
         Array.from(emailToSlugs.get(l.email)||[]).join(';'),
-        l.subscribed?'Активен':'Отписан',
+        l.subscribed?'Активен':'Отписан', hasConsent(l)?'Да':'Не',
         getTags(l).join(';'), l.utm_source||'',
         new Date(l.created_at).toLocaleDateString('bg-BG'),
       ]),
@@ -230,7 +240,7 @@ export function LeadsTab({ leads, onSyncStateChange }: Props) {
 
   const sendBroadcast = useCallback(async () => {
     if (!bSubject.trim()||!bBody.trim()) { toast.error('Попълни темата и съдържанието'); return }
-    if (!confirm(`Да изпратя ли този имейл до ВСИЧКИ абонати${selectedTag ? ` с таг „${selectedTag}“` : ''}? Действието не може да се отмени.`)) return
+    if (!confirm(`Да изпратя ли този имейл до ${recipients.length} абоната със съгласие${selectedTag ? ` с таг „${selectedTag}“` : ''}? Действието не може да се отмени.`)) return
     setBSending(true)
     let offset = 0, sentTotal = 0
     try {
@@ -249,7 +259,7 @@ export function LeadsTab({ leads, onSyncStateChange }: Props) {
       setBroadcastOpen(false); setBSubject(''); setBBody('')
     } catch(e:any) { toast.error(e.message) }
     finally { setBSending(false); setBProgress('') }
-  }, [bSubject, bBody, selectedTag])
+  }, [bSubject, bBody, selectedTag, recipients.length])
 
   const handleUnsubscribe = useCallback(async (id: string, email: string) => {
     if (!confirm(`Отпиши ${email}?`)) return
@@ -317,7 +327,7 @@ export function LeadsTab({ leads, onSyncStateChange }: Props) {
         <div>
           <h1 style={{ fontSize:22, fontWeight:900, letterSpacing:'-.03em', margin:0, color:'var(--text)' }}>Email листа</h1>
           <p style={{ fontSize:13, color:'var(--muted)', marginTop:3 }}>
-            {subscribed.length} активни · {uniqueLeads.length} уникални · {totalDownloads} изтегляния · {multiEmails.size} multi-DL
+            {subscribed.length} активни · {consentLoaded ? consented.length : '…'} със съгласие · {uniqueLeads.length} уникални · {totalDownloads} изтегляния · {multiEmails.size} multi-DL
           </p>
         </div>
         <div style={{ display:'flex', gap:8, flexWrap:'wrap' }}>
@@ -393,11 +403,11 @@ export function LeadsTab({ leads, onSyncStateChange }: Props) {
               style={{ ...inp, minWidth:200, flex:1 }} />
 
             {/* Subscription filter */}
-            {(['all','subscribed','unsubscribed'] as const).map(f=>(
+            {(['all','subscribed','consented','unsubscribed'] as const).map(f=>(
               <button key={f} onClick={()=>{setFilter(f);setPage(1)}}
                 style={{ ...inp, cursor:'pointer', background:filter===f?'#1b4332':'#fff', color:filter===f?'#fff':'var(--text)',
                   borderColor:filter===f?'#1b4332':'var(--border)', fontWeight:filter===f?700:400 }}>
-                {f==='all'?'Всички':f==='subscribed'?'✓ Активни':'✗ Отписани'}
+                {f==='all'?'Всички':f==='subscribed'?'✓ Активни':f==='consented'?'💌 Със съгласие':'✗ Отписани'}
               </button>
             ))}
 
@@ -504,6 +514,7 @@ export function LeadsTab({ leads, onSyncStateChange }: Props) {
                             <span style={{fontSize:11,padding:'3px 9px',borderRadius:99,fontWeight:700,background:l.subscribed?'#d1fae5':'#fee2e2',color:l.subscribed?'#065f46':'#991b1b'}}>
                               {l.subscribed?'✓ Активен':'✗ Отписан'}
                             </span>
+                            {hasConsent(l) && <div style={{ fontSize:10, fontWeight:700, color:'#1d4ed8', marginTop:4, whiteSpace:'nowrap' }}>💌 Съгласие</div>}
                           </td>
 
                           {/* Date */}
@@ -586,7 +597,7 @@ export function LeadsTab({ leads, onSyncStateChange }: Props) {
                     </div>
                     <span style={{ fontSize:11, padding:'3px 8px', borderRadius:99, fontWeight:700, flexShrink:0,
                       background:l.subscribed?'#d1fae5':'#fee2e2', color:l.subscribed?'#065f46':'#991b1b' }}>
-                      {l.subscribed?'✓':'✗'}
+                      {l.subscribed?'✓':'✗'}{hasConsent(l)?' 💌':''}
                     </span>
                   </div>
                   <div style={{ display:'flex', gap:4, flexWrap:'wrap', marginTop:8 }}>
@@ -635,7 +646,7 @@ export function LeadsTab({ leads, onSyncStateChange }: Props) {
               <button onClick={()=>{ if (!bSending) setBroadcastOpen(false) }} style={{ background:'#f5f5f5', border:'none', borderRadius:8, padding:'6px 10px', cursor:'pointer', fontSize:14 }}>✕</button>
             </div>
             <div style={{ background:'#fef3c7', border:'1px solid #fde68a', borderRadius:10, padding:'10px 14px', marginBottom:16, fontSize:13, color:'#92400e' }}>
-              ⚠️ До <strong>{selectedTag?subscribed.filter(l=>getTags(l).includes(selectedTag)).length:subscribed.length}</strong> активни абоната.
+              ⚠️ До <strong>{consentLoaded ? recipients.length : '…'}</strong> активни абоната със съгласие.
               {selectedTag&&` (таг: ${selectedTag})`} Използвай <code>{'{{name}}'}</code> за персонализация.
             </div>
             <label style={{ fontSize:12, fontWeight:700, color:'#374151', display:'block', marginBottom:4 }}>Тема</label>
@@ -648,8 +659,8 @@ export function LeadsTab({ leads, onSyncStateChange }: Props) {
               onFocus={e=>e.target.style.borderColor='#2d6a4f'} onBlur={e=>e.target.style.borderColor='#e5e7eb'} />
             <div style={{ display:'flex', gap:10, justifyContent:'flex-end' }}>
               <button onClick={()=>{ if (!bSending) setBroadcastOpen(false) }} style={{padding:'10px 20px',border:'1px solid var(--border)',borderRadius:10,background:'#fff',cursor:'pointer',fontFamily:'inherit',fontSize:14}}>Отказ</button>
-              <button onClick={sendBroadcast} disabled={bSending}
-                style={{padding:'10px 24px',background:'#1b4332',color:'#fff',border:'none',borderRadius:10,cursor:'pointer',fontFamily:'inherit',fontSize:14,fontWeight:700,opacity:bSending?.6:1}}>
+              <button onClick={sendBroadcast} disabled={bSending || !consentLoaded || !recipients.length}
+                style={{padding:'10px 24px',background:'#1b4332',color:'#fff',border:'none',borderRadius:10,cursor:'pointer',fontFamily:'inherit',fontSize:14,fontWeight:700,opacity:(bSending || !consentLoaded || !recipients.length)?.6:1}}>
                 {bSending?`⏳ Изпраща... ${bProgress}`:'✉️ Изпрати'}
               </button>
             </div>

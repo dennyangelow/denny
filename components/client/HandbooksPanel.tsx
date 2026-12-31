@@ -40,6 +40,7 @@ import type { ActivityEvent } from '@/lib/social-proof'
 //    да го изтриеш от репото (BlogHandbookEmbed.tsx, ако/когато го
 //    построиш, да импортва directly оттук).
 import { validateName, validateEmail, validatePhone } from '@/lib/validation'
+import { EmailTypoHint } from '@/components/client/EmailTypoHint'
 
 interface Handbook {
   slug: string; title: string; subtitle: string
@@ -307,6 +308,7 @@ export function HandbooksPanel({
                 spellCheck={false} autoCapitalize="none" autoCorrect="off" inputMode="email"
                 style={fieldStyle(emailErr, touched.email)} />
               {touched.email && emailErr && <div style={{ color: '#dc2626', fontSize: 11, fontWeight: 600, marginTop: 5 }}>⚠ {emailErr}</div>}
+              <EmailTypoHint email={hbEmail} onAccept={setHbEmail} />
             </div>
 
             {/* Phone */}

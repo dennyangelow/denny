@@ -1,4 +1,5 @@
-// app/api/orders/[id]/route.ts — v10
+// app/api/orders/[id]/route.ts — v11
+// ✅ v10 → v11: писмото „изпратена“ се управлява от Имейли → Всички писма (по подразбиране ИЗКЛЮЧЕНО).
 // ✅ v9 → v10:
 //   • shipped_at/delivered_at се записват само при СМЯНА на статуса (преди всяко
 //     повторно запазване ги нулираше и напомнянията тръгваха наново).
@@ -31,14 +32,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabase'
 import { sendEmail } from '@/lib/mailer'
 import { COURIER_LABELS } from '@/lib/constants'
-
-const esc = (v: unknown) =>
-  String(v ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;')
+import { renderOrderEmail, isEnabled } from '@/lib/system-emails'
+import { logEmail } from '@/lib/email-log'
 
 // ✅ v9 — същата помощна функция като в orders/route.ts v11 (нарочно
 // дублирана тук, а не изнесена в общ файл — двата route.ts файла си
@@ -201,28 +196,17 @@ export async function PATCH(
       if (sentBefore && sentBefore.length > 0) shouldSend = false
     }
 
+    if (shouldSend && !(await isEnabled('order_shipped'))) {
+      shouldSend = false
+      await logEmail({ to_email: data.customer_email, subject: `Поръчка ${data.order_number} е изпратена`, category: 'tracking', status: 'skipped', error: 'писмото е изключено от „Писма“' })
+    }
+
     if (shouldSend) {
-      const courierLabel = data.courier === 'speedy' ? 'Спиди' : 'Еконт'
-      const trackingSubject = `🚚 Поръчка ${String(data.order_number ?? '').replace(/[\r\n]/g, ' ')} е изпратена`
-      const trackingHtml = `
-          <div style="font-family:sans-serif;max-width:600px;margin:0 auto;color:#111">
-            <div style="background:linear-gradient(135deg,#0f1f16,#2d6a4f);padding:28px;border-radius:12px 12px 0 0;text-align:center">
-              <p style="font-size:32px;margin:0">🚚</p>
-              <h1 style="color:#fff;font-size:20px;margin:8px 0 0">Поръчката ти е на път!</h1>
-            </div>
-            <div style="padding:28px;border:1px solid #eee;border-top:none;border-radius:0 0 12px 12px">
-              <p>Здравей, <strong>${esc(data.customer_name)}</strong>!</p>
-              <p>Поръчка <strong>${esc(data.order_number)}</strong> беше изпратена с <strong>${esc(courierLabel)}</strong>.</p>
-              ${data.tracking_number ? `<div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:10px;padding:16px;margin:16px 0;text-align:center">
-                <p style="font-size:12px;font-weight:700;color:#15803d;text-transform:uppercase;margin:0 0 6px">Номер за проследяване</p>
-                <p style="font-size:20px;font-weight:900;color:#166534;font-family:monospace;margin:0">${esc(data.tracking_number)}</p>
-              </div>` : ''}
-              <p style="color:#6b7280;font-size:13px">Доставката е 1-2 работни дни за цяла България.</p>
-            </div>
-          </div>
-        `
+      let trackingSubject = 'Поръчката е изпратена'
       try {
-        const result = await sendEmail({ to: data.customer_email, subject: trackingSubject, html: trackingHtml })
+        const tpl = await renderOrderEmail('order_shipped', data, [])
+        trackingSubject = tpl.subject
+        const result = await sendEmail({ to: data.customer_email, subject: trackingSubject, html: tpl.html, tag: 'tracking' })
         await logTransactionalEmail({
           order_id: orderId, to_email: data.customer_email, kind: 'tracking',
           subject: trackingSubject, success: true, ses_message_id: result.messageId,

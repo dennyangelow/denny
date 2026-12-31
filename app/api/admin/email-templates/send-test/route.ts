@@ -36,7 +36,7 @@ export async function POST(req: NextRequest) {
       context: { order_number: 'DA-2026-1963', total: 49.9, courier: 'econt', tracking_number: '1051234567890' },
     })
 
-    await sendEmail({ to, subject: `[ТЕСТ] ${finalSubject}`, html })
+    await sendEmail({ to, subject: `[ТЕСТ] ${finalSubject}`, html, tag: 'test' })
     return NextResponse.json({ success: true })
   } catch (e: any) {
     console.error('POST /api/admin/email-templates/send-test error:', e?.message || e)

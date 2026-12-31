@@ -67,6 +67,21 @@ const CHUNK = 250 // абоната на заявка (~250 × 0.2 сек ≈ 1 
 const COOLDOWN_MS = 10 * 60 * 1000
 const SETTINGS_KEY = 'last_broadcast_at'
 
+// Последните 7 дни по email_events. Липсваща таблица / грешка → не блокира.
+async function deliverabilityRisk(): Promise<string | null> {
+  const since = new Date(Date.now() - 7 * 86_400_000).toISOString()
+  const count = async (event: string) => {
+    const { count, error } = await supabaseAdmin.from('email_events')
+      .select('id', { count: 'exact', head: true }).eq('event', event).gte('happened_at', since)
+    return error ? 0 : count ?? 0
+  }
+  const [sent, bounced, spam] = await Promise.all([count('request'), count('hard_bounce'), count('spam')])
+  if (sent < 100) return null
+  if (bounced >= 5 && bounced / sent > 0.05) return `Спряно за защита: ${bounced} несъществуващи адреса от ${sent} писма за 7 дни. Виж „Email статистики“.`
+  if (spam >= 2 && spam / sent > 0.003) return `Спряно за защита: ${spam} оплаквания за спам от ${sent} писма за 7 дни. Виж „Email статистики“.`
+  return null
+}
+
 /**
  * Опитва се да "резервира" broadcast слота в `settings` таблицата.
  * Връща { ok:true } ако заявката е първата за последните COOLDOWN_MS,
@@ -137,6 +152,10 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Темата или съдържанието са твърде дълги' }, { status: 400 })
   }
 
+  // Предпазител: при много bounce/спам спираме, преди доставчикът да спре акаунта
+  const risk = await deliverabilityRisk()
+  if (risk) return NextResponse.json({ error: risk }, { status: 429 })
+
   const claim = offset === 0 ? await claimBroadcastSlot() : ({ ok: true } as const)
   if (!claim.ok) {
     return NextResponse.json(
@@ -173,6 +192,8 @@ export async function POST(req: NextRequest) {
           const personalBody = body.replace(/\{\{name\}\}/g, () => safeName)
           const unsubUrl = await buildUnsubscribeUrl(siteUrl, lead.email)
           await sendEmail({
+            tag:     'campaign',
+            ref:     `campaign:${subject}`,
             to:      lead.email,
             subject,
             unsubscribeEmail: lead.email,

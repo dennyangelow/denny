@@ -79,6 +79,9 @@ async function notify(subject: string, rows: [string, string][], phone: string, 
   }
 }
 
+export const dynamic = 'force-dynamic'   // без кеш: админът винаги вижда последното
+export const fetchCache = 'force-no-store'   // Next кешира заявките към Supabase — без това се виждат стари данни
+
 export async function POST(req: NextRequest) {
   try {
     const ip = getIP(req)

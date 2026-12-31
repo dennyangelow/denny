@@ -1,27 +1,13 @@
 'use client'
-// app/admin/components/EmailTab.tsx — v3
-// ✅ v3: подтабът "👥 Листа" е преместен в отделен таб 👥 Контакти (app/admin/page.tsx → <LeadsTab />).
-//    Тук остават само: Статистики, Автоматизации, Темплейти (машината около контактите). Началният подтаб е
-//    "Автоматизации". Props `leads` се приема за обратна съвместимост, но вече не се ползва.
-//
-// ПОПРАВКИ v2 (спрямо v1):
-//   ✅ НОВ подтаб "📝 Темплейти" (EmailTemplatesTab.tsx) — Фаза 3, админ-
-//      редактируеми текстове на писмата, до "⚙️ Автоматизации" в менюто.
-//
-// Едно "място" за всичко, свързано с имейлите — вместо два отделни sidebar
-// бутона (Email листа / Email статистики) плюс Automations заровени в
-// Маркетинг. Хората (Листа) вътрешно е първи подтаб, машината около тях
-// (Статистики/Автоматизации/Темплейти) — до нея, но всичко зад една врата
-// в менюто.
-//
-// Same модел като вътрешния section switcher на MarketingTab.tsx, но
-// самостоятелен, лек компонент — не преизползва неговите CSS класове
-// (.mkt-tab), за да няма скрита зависимост между двата файла.
+// app/admin/components/EmailTab.tsx — v5
+// ✅ v5: три раздела — Табло (една статистика), Писма (системни, серии, библиотека), Дневник.
+//    EmailStatsTab/EmailHealth вече не се ползват тук.
 
 import { useState } from 'react'
-import { EmailStatsTab } from './EmailStatsTab'
 import { AutomationsTab } from './AutomationsTab'
 import { EmailTemplatesTab } from './EmailTemplatesTab'
+import { SystemEmails } from './SystemEmails'
+import { EmailDashboard, EmailLog } from './EmailCenter'
 import type { Lead } from '@/lib/supabase'
 
 interface Props {
@@ -29,42 +15,56 @@ interface Props {
 }
 
 const SECTIONS = [
-  { id: 'automations',  label: '⚙️ Автоматизации' },
-  { id: 'stats',        label: '📊 Статистики' },
-  { id: 'templates',    label: '📝 Темплейти' },
+  { id: 'dashboard', label: '📊 Табло' },
+  { id: 'emails',    label: '✉️ Писма' },
+  { id: 'log',       label: '🧾 Дневник' },
+] as const
+const PARTS = [
+  { id: 'all',     label: 'Всички писма' },
+  { id: 'series',  label: 'Стъпки на сериите' },
+  { id: 'library', label: 'Текстове за сериите' },
 ] as const
 type Section = typeof SECTIONS[number]['id']
+type Part = typeof PARTS[number]['id']
 
 export function EmailTab(_props: Props) {
-  const [section, setSection] = useState<Section>('automations')
+  const [section, setSection] = useState<Section>('dashboard')
+  const [part, setPart] = useState<Part>('all')
+  const [logFilter, setLogFilter] = useState('all')
+  const [logDays, setLogDays] = useState(30)
 
   return (
     <div>
-      <div style={{
-        display: 'flex', gap: 6, padding: '16px 14px 0',
-        borderBottom: '1px solid var(--border)', marginBottom: 0,
-      }}>
+      <div style={{ display: 'flex', gap: 6, padding: '16px 14px 0', borderBottom: '1px solid var(--border)' }}>
         {SECTIONS.map(s => (
-          <button
-            key={s.id}
-            onClick={() => setSection(s.id)}
+          <button key={s.id} type="button" onClick={() => { setSection(s.id); setLogFilter('all'); setLogDays(30) }}
             style={{
-              padding: '10px 16px', borderRadius: '8px 8px 0 0', border: 'none',
+              padding: '10px 16px', border: 'none', background: 'none', cursor: 'pointer', marginBottom: -1,
               borderBottom: section === s.id ? '2px solid #1b4332' : '2px solid transparent',
-              background: 'none', cursor: 'pointer',
-              fontSize: 13.5, fontWeight: 700, fontFamily: 'inherit',
-              color: section === s.id ? '#1b4332' : '#9ca3af',
-              marginBottom: -1, transition: 'color .15s',
-            }}
-          >
+              fontSize: 14, fontWeight: 700, fontFamily: 'inherit', color: section === s.id ? '#1b4332' : '#9ca3af',
+            }}>
             {s.label}
           </button>
         ))}
       </div>
 
-      {section === 'stats'       && <EmailStatsTab />}
-      {section === 'automations' && <AutomationsTab />}
-      {section === 'templates'   && <EmailTemplatesTab />}
+      {section === 'dashboard' && <EmailDashboard onProblems={days => { setLogFilter('problems'); setLogDays(days); setSection('log') }} />}
+      {section === 'log' && <EmailLog startFilter={logFilter} startDays={logDays} />}
+      {section === 'emails' && (
+        <>
+          <div style={{ display: 'flex', gap: 6, padding: '12px 14px 0', flexWrap: 'wrap' }}>
+            {PARTS.map(p => (
+              <button key={p.id} type="button" onClick={() => setPart(p.id)}
+                style={{ padding: '7px 13px', borderRadius: 99, border: '1px solid #e5e7eb', cursor: 'pointer', fontFamily: 'inherit', fontSize: 12.5, fontWeight: 700, background: part === p.id ? '#1b4332' : '#fff', color: part === p.id ? '#fff' : '#374151' }}>
+                {p.label}
+              </button>
+            ))}
+          </div>
+          {part === 'all' && <SystemEmails onOpenAutomations={() => setPart('series')} />}
+          {part === 'series' && <AutomationsTab />}
+          {part === 'library' && <EmailTemplatesTab />}
+        </>
+      )}
     </div>
   )
 }

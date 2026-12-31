@@ -20,7 +20,7 @@ export function LeadForm({ page, title, button }: { page: string; title?: string
   }
   const field = { padding: 13, borderRadius: 10, border: '1.5px solid #d1d5db', fontSize: 16 }
   return (
-    <section className="l-box">
+    <section className="l-box" id="forma">
       {title && <h2>{title}</h2>}
       {state === 'done' ? <p role="status"><b>✅ Получих заявката. Ще ти се обадя в рамките на работния ден.</b></p> : (
         <form onSubmit={send} style={{ display: 'grid', gap: 10, maxWidth: 420, margin: '0 auto' }}>

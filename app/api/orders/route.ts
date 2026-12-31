@@ -1,4 +1,10 @@
-// app/api/orders/route.ts — v15
+// app/api/orders/route.ts — v19
+// ✅ v19: количка, записана само с телефон, също се затваря (номерът се уеднаквява).
+// ✅ v17 → v18: двете писма могат да се изключват и редактират от Имейли → Всички писма.
+// ✅ v16 → v17: клиент с имейл се абонира за подобни продукти („мек opt-in“, чл. 261, ал. 2 ЗЕС),
+//    освен ако не е отметнал „Не искам такива имейли“. Отказът се помни.
+// ✅ v15 → v16: имейлът от поръчката се записва в leads със съгласие (consent_at). Отписан не се записва наново.
+//    Грешка тук никога не спира поръчката.
 // ✅ v14 → v15: след поръчка сървърът сам маркира изоставената количка като завършена.
 // ✅ v13 → v14: GET приема ?lean=1 — връща поръчките БЕЗ order_items (в пъти по-малък отговор и
 //    без JOIN). Ползва го таблото (hooks/useAdminData.ts v21) за бързо първо отваряне; пълният
@@ -49,11 +55,13 @@
 //    сървърът да вземе цената от таблица `products` по id/slug на артикула —
 //    за това ми трябва CartSystem.tsx (какви полета носи всеки артикул).
 
+import { mobilePhone } from '@/lib/phone'
 import { NextRequest, NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabase'
 import { rateLimit, getIP } from '@/lib/rate-limit'
 import { sendEmail } from '@/lib/mailer'
-import { orderConfirmationEmail, adminNotifyEmail } from '@/lib/email-templates'
+import { renderOrderEmail, isEnabled } from '@/lib/system-emails'
+import { logEmail } from '@/lib/email-log'
 import { COURIER_LABELS } from '@/lib/constants'
 
 const MAX_ITEMS = 50
@@ -289,21 +297,34 @@ export async function POST(req: NextRequest) {
         await supabaseAdmin.from('abandoned_carts').update(done)
           .eq('email', customer_email.toLowerCase()).eq('converted', false)
       }
+      const phones = Array.from(new Set([customer_phone, mobilePhone(customer_phone)].filter(Boolean))) as string[]
       await supabaseAdmin.from('abandoned_carts').update(done)
-        .eq('phone', customer_phone).eq('converted', false)
+        .in('phone', phones).eq('converted', false)
     } catch (e) { console.error('[orders] cart convert failed:', e) }
 
-    // ── Emails (през Amazon SES, подателят идва от Настройки) ───────────────
+    // ✅ v17 — абонамент / отказ според количката
+    const optOut = body.marketing_optout === true
+    if (customer_email && (optOut || body.marketing_consent === true)) {
+      try {
+        await saveCheckoutChoice({ email: customer_email, name: customer_name, phone: customer_phone, optOut })
+      } catch (e: any) { console.error('[orders] consent save failed:', e?.message || e) }
+    }
+
+    // ── Emails (подателят идва от Настройки) ────────────────────────────────
     // ✅ v13 — поръчката вече Е записана. Каквото и да стане с писмата (шаблон,
     //    настройки, SES), клиентът получава "успех". Всеки опит се логва в
     //    transactional_email_logs (успех или грешка).
     const sendCustomerEmail = async () => {
       if (!order.customer_email) return
+      if (!(await isEnabled('order_confirmation'))) {
+        await logEmail({ to_email: order.customer_email, subject: `Поръчка ${order.order_number}`, category: 'order', status: 'skipped', error: 'писмото е изключено от „Писма“' })
+        return
+      }
       let subject = ''
       try {
-        const tpl = await orderConfirmationEmail({ order, items: orderItems })
+        const tpl = await renderOrderEmail('order_confirmation', order, orderItems)
         subject = tpl.subject
-        const result = await sendEmail({ to: order.customer_email, subject, html: tpl.html })
+        const result = await sendEmail({ to: order.customer_email, subject, html: tpl.html, tag: 'order' })
         await logTransactionalEmail({
           order_id: order.id, to_email: order.customer_email, kind: 'order_confirmation',
           subject, success: true, ses_message_id: result.messageId,
@@ -318,6 +339,7 @@ export async function POST(req: NextRequest) {
     }
 
     const sendAdminEmail = async () => {
+      if (!(await isEnabled('admin_order'))) return
       let adminEmail = process.env.ADMIN_EMAIL || 'support@dennyangelow.com'
       let subject = ''
       try {
@@ -325,9 +347,9 @@ export async function POST(req: NextRequest) {
           .from('settings').select('value').eq('key', 'admin_email').maybeSingle()
         adminEmail = adminEmailSetting?.value || adminEmail
 
-        const tpl = await adminNotifyEmail({ order, items: orderItems, siteUrl: process.env.NEXT_PUBLIC_SITE_URL })
+        const tpl = await renderOrderEmail('admin_order', order, orderItems)
         subject = tpl.subject
-        const result = await sendEmail({ to: adminEmail, subject, html: tpl.html })
+        const result = await sendEmail({ to: adminEmail, subject, html: tpl.html, tag: 'admin' })
         await logTransactionalEmail({
           order_id: order.id, to_email: adminEmail, kind: 'admin_notify',
           subject, success: true, ses_message_id: result.messageId,
@@ -358,6 +380,51 @@ export async function POST(req: NextRequest) {
       { status: 500 }
     )
   }
+}
+
+// Записва клиента според избора му в количката.
+// optOut=false → абонира се (consent_source='checkout_softoptin'); optOut=true → не получава оферти.
+const NO_OFFERS = 'no-offers'
+
+async function saveCheckoutChoice(p: { email: string; name: string; phone: string; optOut: boolean }) {
+  const email = p.email.toLowerCase()
+  const now = new Date().toISOString()
+
+  const { data: existing, error: readError } = await supabaseAdmin
+    .from('leads').select('id, name, phone, subscribed, consent_at, tags').eq('email', email).maybeSingle()
+  if (readError) throw new Error(readError.message)
+
+  if (existing) {
+    // Отписаният си остава отписан — нова поръчка не отменя отписването
+    if (existing.subscribed === false) return
+    const tags: string[] = existing.tags || []
+    const patch: Record<string, unknown> = { updated_at: now }
+    if (p.optOut) {
+      patch.consent_at = null
+      patch.consent_source = 'checkout_optout'
+      if (!tags.includes(NO_OFFERS)) patch.tags = [...tags, NO_OFFERS]
+    } else if (!existing.consent_at && !tags.includes(NO_OFFERS)) {
+      // Пазим първата дата на съгласие; веднъж отказал — не го абонираме пак от количката
+      patch.consent_at = now
+      patch.consent_source = 'checkout_softoptin'
+    }
+    if (!existing.name)  patch.name  = p.name
+    if (!existing.phone) patch.phone = p.phone
+    const { error } = await supabaseAdmin.from('leads').update(patch).eq('id', existing.id)
+    if (error) throw new Error(error.message)
+    return
+  }
+
+  const { error } = await supabaseAdmin.from('leads').insert({
+    email, name: p.name, phone: p.phone,
+    source: 'order', subscribed: true,
+    tags:           p.optOut ? ['customer', NO_OFFERS] : ['customer'],
+    consent_at:     p.optOut ? null : now,
+    consent_source: p.optOut ? 'checkout_optout' : 'checkout_softoptin',
+    updated_at:     now,
+  })
+  // 23505 = записан междувременно от друга заявка
+  if (error && error.code !== '23505') throw new Error(error.message)
 }
 
 // GET — само за admin (защитено в middleware.ts)

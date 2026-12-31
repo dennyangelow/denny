@@ -35,6 +35,7 @@ import type { Naruchnik } from './page'
 import type { ResolvedImage } from '@/lib/images'
 import { buildImageList } from '@/lib/images'
 import SiteHeader from '@/components/layout/SiteHeader'
+import { EmailTypoHint } from '@/components/client/EmailTypoHint'
 // ✅ НОВО: admin-управляемата конфигурация за количката (виж lib/header-cart.ts)
 import type { HeaderCartConfig } from '@/lib/header-cart'
 import SiteFooter from '@/components/layout/SiteFooter'
@@ -312,6 +313,7 @@ export default function NaruchnikClient({
                 autoComplete="email" inputMode="email" spellCheck={false} enterKeyHint="next"
                 autoCapitalize="none" autoCorrect="off" />
               {touched.email && emailErr && <div className="n-f-err">⚠ {emailErr}</div>}
+              <EmailTypoHint email={email} onAccept={handleEmailChange} />
               <div className="n-f-hint">📧 Ще получиш копие на имейл</div>
             </div>
             {/* Phone */}

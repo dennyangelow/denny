@@ -1,5 +1,6 @@
 'use client'
-// components/client/ReviewSubmitForm.tsx — v1
+// components/client/ReviewSubmitForm.tsx — v2
+// ✅ v2: по желание приема orderId+token (линк от имейл) → отзивът се отбелязва като потвърдена покупка.
 // Публична форма "Остави отзив" — за продуктови страници и наръчници.
 // Праща само към /api/reviews/submit (публичен, rate-limited endpoint) —
 // НИКОГА към /api/reviews (admin-only).
@@ -17,6 +18,10 @@ interface Props {
   // по-канещо, когато страницата все още няма нито един отзив, вместо
   // голото "Остави отзив", което до празна секция изглежда безжизнено.
   hasExistingReviews?: boolean
+  orderId?: string
+  token?: string
+  defaultName?: string
+  defaultLocation?: string
 }
 
 function StarPicker({ value, onChange }: { value: number; onChange: (n: number) => void }) {
@@ -35,10 +40,10 @@ function StarPicker({ value, onChange }: { value: number; onChange: (n: number) 
   )
 }
 
-export function ReviewSubmitForm({ entityType, entityId, productName, hasExistingReviews = true }: Props) {
+export function ReviewSubmitForm({ entityType, entityId, productName, hasExistingReviews = true, orderId, token, defaultName = '', defaultLocation = '' }: Props) {
   const [open, setOpen]       = useState(false)
-  const [name, setName]       = useState('')
-  const [location, setLocation] = useState('')
+  const [name, setName]       = useState(defaultName)
+  const [location, setLocation] = useState(defaultLocation)
   const [rating, setRating]   = useState(5)
   const [text, setText]       = useState('')
   const [loading, setLoading] = useState(false)
@@ -64,6 +69,8 @@ export function ReviewSubmitForm({ entityType, entityId, productName, hasExistin
           author_location: location.trim() || undefined,
           rating,
           text: text.trim(),
+          order_id: orderId,
+          token,
         }),
       })
       const data = await res.json()

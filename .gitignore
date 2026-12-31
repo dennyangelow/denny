@@ -30,3 +30,5 @@ next-env.d.ts
 npm-debug.log*
 
 .env.migration
+
+.env*

@@ -1,4 +1,7 @@
-// app/api/webhooks/ses/route.ts — v3
+// app/api/webhooks/ses/route.ts — v4
+//
+// ✅ v4: събитията влизат и в общия дневник (email_messages), за да работят таблото и
+//    статистиките, ако някога се върнеш към Amazon SES. В SNS топика включи и Delivery.
 //
 // ✅ v3 — ТОЧНОСТ на Open/Click: преди винаги се ъпдейтваше ПОСЛЕДНИЯТ
 //    изпратен email_logs ред за lead-а, независимо кое писмо реално е
@@ -37,6 +40,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createVerify } from 'crypto'
 import { supabaseAdmin } from '@/lib/supabase'
+import { trackEmail } from '@/lib/email-log'
 
 export const runtime = 'nodejs' // нужен е node:crypto
 
@@ -167,6 +171,13 @@ export async function POST(req: NextRequest) {
     const now = new Date().toISOString()
 
     try {
+      // Общият дневник (trackEmail не хвърля грешка)
+      const logged: Record<string, string> = {
+        Delivery: 'delivered', Open: 'opened', Click: 'click', Complaint: 'spam',
+        Bounce: event.bounce?.bounceType === 'Permanent' ? 'hard_bounce' : 'soft_bounce',
+      }
+      await trackEmail(event.mail?.messageId, logged[event.eventType] || '')
+
       // ── Bounce: отписваме само при Permanent ──────────────────────────────
       if (event.eventType === 'Bounce') {
         if (event.bounce?.bounceType === 'Permanent') {
@@ -236,7 +247,7 @@ export async function POST(req: NextRequest) {
           }
         }
       }
-      // 'Delivery' / 'Send' — не изискват промяна в базата.
+      // 'Delivery' / 'Send' — нищо повече извън дневника по-горе.
     } catch (e) {
       console.error('[ses-webhook] Грешка при обработка:', e)
     }

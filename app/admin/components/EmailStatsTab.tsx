@@ -28,6 +28,7 @@
 // изоставените колички, и статус на автоматизациите.
 
 import { useState, useEffect, useCallback } from 'react'
+import { EmailHealth } from './EmailHealth'
 
 interface SequenceStat {
   id: string; label: string
@@ -166,6 +167,10 @@ export function EmailStatsTab() {
           🔄 Обнови
         </button>
       </div>
+
+      <EmailHealth />
+
+      <h2 style={{ fontSize: 17, fontWeight: 800, margin: '0 0 12px' }}>Автоматизации и колички (90 дни)</h2>
 
       {/* Общи числа */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(160px,1fr))', gap: 14, marginBottom: 20 }}>

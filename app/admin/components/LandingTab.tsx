@@ -17,6 +17,7 @@ export function LandingTab() {
   const [copied, setCopied] = useState('')
   const [stats, setStats] = useState<{ source: string; visitors: number; requests: number; won: number; value: number }[] | null>(null)
   const [failed, setFailed] = useState(false)
+  const [view, setView] = useState<'pages' | 'leads'>('pages')
 
   useEffect(() => {
     fetch('/api/offers?stats=1', { cache: 'no-store' })
@@ -31,8 +32,19 @@ export function LandingTab() {
     } catch {}
   }
 
+  const tabs = (
+    <div style={{ display: 'flex', gap: 8, padding: '14px 14px 0' }}>
+      {([['pages', '📄 Страници'], ['leads', '📞 Заявки и статистика']] as const).map(([k, l]) => (
+        <button key={k} onClick={() => setView(k)} style={{ ...btn, ...(view === k ? { background: '#1b4332', color: '#fff' } : {}) }}>{l}</button>
+      ))}
+    </div>
+  )
+
+  if (view === 'pages') return <div>{tabs}<LandingEditor /></div>
+
   return (
     <div>
+      {tabs}
       <div style={{ padding: '16px 14px 0' }}>
         <h1 style={{ fontSize: 22, fontWeight: 700, marginBottom: 10 }}>🎯 Лендинг страници</h1>
         {PAGES.map(p => (
@@ -59,7 +71,6 @@ export function LandingTab() {
                 ))}</tbody>
               </table>}
         </div>
-        <LandingEditor />
       </div>
       <OffersTab />
     </div>

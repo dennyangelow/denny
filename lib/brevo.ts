@@ -13,6 +13,7 @@ export interface BrevoEmailParams {
   text:     string
   replyTo?: string
   headers?: Record<string, string>
+  tag?:     string
 }
 
 export async function sendViaBrevo(p: BrevoEmailParams): Promise<{ messageId: string | undefined }> {
@@ -30,6 +31,7 @@ export async function sendViaBrevo(p: BrevoEmailParams): Promise<{ messageId: st
       textContent: p.text,
       ...(p.replyTo ? { replyTo: { email: p.replyTo } } : {}),
       ...(p.headers ? { headers: p.headers } : {}),
+      ...(p.tag ? { tags: [p.tag] } : {}),
     }),
     cache: 'no-store',
     signal: AbortSignal.timeout(15_000),

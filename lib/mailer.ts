@@ -1,4 +1,5 @@
-// lib/mailer.ts — единна точка за изпращане на имейли в целия проект — v4
+// lib/mailer.ts — единна точка за изпращане на имейли в целия проект — v5
+// ✅ v5: всяко изпращане (и неуспех) се записва в дневника email_messages.
 //
 // ✅ v4: два доставчика — Brevo и Amazon SES. Активният се чете от
 //    settings.email_provider ('brevo' | 'ses'; липсва → 'ses', т.е. както досега).
@@ -13,6 +14,7 @@ import { sendViaBrevo } from '@/lib/brevo'
 import { getEmailSettings } from '@/lib/email-settings'
 import { createUnsubscribeToken } from '@/lib/unsubscribe-token'
 import { supabaseAdmin } from '@/lib/supabase'
+import { logEmail } from '@/lib/email-log'
 
 export type EmailProvider = 'brevo' | 'ses'
 
@@ -23,6 +25,8 @@ export interface SendEmailParams {
   html:    string
   unsubscribeEmail?: string
   provider?: EmailProvider   // само за тестовия бутон
+  tag?: string               // вид писмо → разбивка в статистиките
+  ref?: string               // кое точно писмо/кампания
 }
 
 export async function getEmailProvider(): Promise<EmailProvider> {
@@ -53,7 +57,19 @@ async function unsubscribeHeaders(email: string): Promise<Record<string, string>
   }
 }
 
-export async function sendEmail({ to, from, subject, html, unsubscribeEmail, provider }: SendEmailParams): Promise<SESSendResult> {
+export async function sendEmail(params: SendEmailParams): Promise<SESSendResult> {
+  const { to, subject, tag, ref } = params
+  try {
+    const result = await deliver(params)
+    await logEmail({ to_email: to, subject, category: tag, ref, status: 'sent', message_id: result.messageId })
+    return result
+  } catch (e: any) {
+    await logEmail({ to_email: to, subject, category: tag, ref, status: 'failed', error: String(e?.message || e) })
+    throw e
+  }
+}
+
+async function deliver({ to, from, subject, html, unsubscribeEmail, provider, tag }: SendEmailParams): Promise<SESSendResult> {
   const [active, settings] = await Promise.all([
     provider ? Promise.resolve(provider) : getEmailProvider(),
     getEmailSettings(),
@@ -62,7 +78,7 @@ export async function sendEmail({ to, from, subject, html, unsubscribeEmail, pro
 
   if (active === 'brevo') {
     return sendViaBrevo({
-      to, subject, html,
+      to, subject, html, tag,
       text:     htmlToText(html),
       fromName: sender.name || settings.fromName,
       fromAddr: sender.email,

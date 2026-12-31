@@ -1,4 +1,5 @@
-// app/api/reviews/submit/route.ts — v1
+// app/api/reviews/submit/route.ts — v2
+// ✅ v2: с валиден линк от имейл (order_id + token) отзивът е verified, по един на продукт и поръчка.
 // Публичен endpoint — всеки посетител може да го извика, БЕЗ admin token.
 // ⚠️ Съзнателно различен от /api/reviews (admin CRUD, защитен в middleware.ts):
 // - Приема САМО безопасните полета за публичен вход (виж ALLOWED вписването)
@@ -12,6 +13,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabase'
 import { rateLimit, getIP } from '@/lib/rate-limit'
 import { validateName } from '@/lib/validation'
+import { verifyReviewToken } from '@/lib/review-link'
+import { orderProducts } from '@/lib/order-products'
 
 const VALID_ENTITY_TYPES = ['own_product', 'affiliate_product', 'handbook']
 
@@ -69,6 +72,20 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Продуктът не е намерен' }, { status: 404 })
     }
 
+    // ── Линк от имейл → потвърдена покупка ──────────────────────────────────
+    let orderId: string | null = null
+    if (body.order_id && await verifyReviewToken(String(body.order_id), String(body.token || ''))) {
+      const bought = await orderProducts(String(body.order_id))
+      if (entity_type === 'own_product' && bought.some(p => p.id === entity_id)) {
+        orderId = String(body.order_id)
+        const { data: already } = await supabaseAdmin.from('reviews').select('id')
+          .eq('order_id', orderId).eq('entity_id', entity_id).limit(1)
+        if (already && already.length > 0) {
+          return NextResponse.json({ error: 'Вече си оставил отзив за този продукт. Благодарим!' }, { status: 409 })
+        }
+      }
+    }
+
     // ── Insert — status/verified/featured_home ФОРСИРАНИ тук, не от body ────
     const { error } = await supabaseAdmin.from('reviews').insert({
       entity_type,
@@ -78,7 +95,8 @@ export async function POST(req: NextRequest) {
       rating,
       text,
       source:         'site_form',
-      verified:       false,
+      verified:       !!orderId,
+      ...(orderId ? { order_id: orderId } : {}),
       featured_home:  false,
       status:         'pending',   // ⚠️ ВИНАГИ pending — публичен вход никога не излиза направо на живо
     })

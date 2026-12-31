@@ -50,6 +50,7 @@ export async function POST(req: NextRequest) {
     }
     try {
       await sendEmail({
+        tag: 'test',
         to, provider,
         subject: `[ТЕСТ] Писмо през ${provider === 'brevo' ? 'Brevo' : 'Amazon SES'}`,
         html: '<p>Здравей!</p><p>Ако четеш това, изпращането работи. ✅</p>',

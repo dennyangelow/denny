@@ -30,6 +30,7 @@
 
 import { useState } from 'react'
 import { SafeImg } from '@/components/client/SafeImg'
+import { EmailTypoHint } from '@/components/client/EmailTypoHint'
 import { validateName, validateEmail, validatePhone } from '@/lib/validation'
 
 export interface ResolvedHandbook {
@@ -220,6 +221,7 @@ export function BlogHandbookEmbed({ handbook, note, variant = 'context', postSlu
               onChange={e => setEmail(e.target.value)}
             />
             {touched && emailErr && <span className="bp-handbook-embed-err">{emailErr}</span>}
+            <EmailTypoHint email={email} onAccept={setEmail} />
           </div>
 
           <div className="bp-handbook-field">

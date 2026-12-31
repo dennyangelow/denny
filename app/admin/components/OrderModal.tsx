@@ -1,5 +1,6 @@
 'use client'
-// app/admin/components/OrderModal.tsx — v10
+// app/admin/components/OrderModal.tsx — v11
+// ✅ v11: бутон „📮 Напомни“ за непотърсена пратка.
 // ✅ v10: полето "Източник" се показва винаги (при стари поръчки — "няма данни"), с име на канала и кампания.
 // ✅ v9: бутон 🗑 за трайно изтриване (отваря DeleteOrdersDialog в OrdersTab през onDelete)
 // ✅ Детайли таб: всички offer типове се маркират в таблицата (⚡ PP, ⬆️ Upsell, 🔀 Cross)
@@ -11,6 +12,7 @@
 
 import { CallButtons } from './CallButtons'
 import { ViberOffer } from './ViberOffer'
+import { PickupReminder } from './PickupReminder'
 import { useState, useEffect, useRef } from 'react'
 import type { Order } from '@/lib/supabase'
 import { STATUS_LABELS, PAYMENT_LABELS, PAYMENT_STATUS_LABELS, COURIER_LABELS } from '@/lib/constants'
@@ -337,7 +339,7 @@ export function OrderModal({ order, onClose, onStatusChange, onPaymentChange, on
                 </div>
               </div>
               {/* Action buttons */}
-              <div style={{ display: 'flex', gap: 5, flexShrink: 0 }}>
+              <div style={{ display: 'flex', gap: 5, flexShrink: 1, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
                 {onOpenCustomer && (
                   <button className="act" onClick={() => onOpenCustomer(order.customer_phone)} style={{ background: '#faf5ff', color: '#7c3aed', borderColor: '#ede9fe' }} title="Клиентски профил">👤 Клиент</button>
                 )}
@@ -347,6 +349,7 @@ export function OrderModal({ order, onClose, onStatusChange, onPaymentChange, on
                 <button className="act" onClick={copyPrefillLink} style={{ background: '#f0fdf4', color: '#166534', borderColor: '#bbf7d0' }} title="Линк за нова поръчка с попълнени данни">🔗 Линк</button>
                 <button className="act" onClick={() => setViber(true)} style={{ background: '#f5f3ff', color: '#5b21b6', borderColor: '#ddd6fe' }}>💬 Viber</button>
                 {viber && <ViberOffer orderId={order.id} name={order.customer_name} phone={order.customer_phone} onClose={() => setViber(false)} />}
+                {!['delivered', 'cancelled'].includes(order.status) && <PickupReminder orderId={order.id} />}
                 {onDelete && (
                   <button className="act" onClick={() => onDelete(order)} title="Изтрий завинаги" style={{ background: '#fef2f2', color: '#dc2626', borderColor: '#fecaca' }}>🗑</button>
                 )}

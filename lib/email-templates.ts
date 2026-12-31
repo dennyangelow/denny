@@ -140,6 +140,7 @@
 //      unsubscribe футъра (footer()) се добавят автоматично и тук —
 //      администраторът пише САМО вътрешния текст, не цялото писмо.
 
+import { reviewUrl } from '@/lib/review-link'
 import { createUnsubscribeToken } from '@/lib/unsubscribe-token'
 import { supabaseAdmin } from '@/lib/supabase'
 import { getEmailSettings } from '@/lib/email-settings'
@@ -252,13 +253,18 @@ function substituteVars(template: string, vars: Record<string, string>, asHtml =
 }
 
 // Дали текстът изглежда като HTML (има поне един таг).
-function looksLikeHtml(s: string): boolean {
+export function looksLikeHtml(s: string): boolean {
   return /<\/?[a-z][a-z0-9]*(\s[^>]*)?>/i.test(s)
 }
 
 // Обикновен текст → параграфи/<br>/линкове. Вика се ПРЕДИ substituteVars,
 // затова {{var}} остават непокътнати (не съдържат <>&).
-function plainToHtml(text: string): string {
+const LINK_LABELS: Record<string, string> = {
+  pdf_url: '📥 Изтегли наръчника', page_url: 'Отвори страницата', shop_url: 'Към магазина',
+  review_url: '⭐ Остави отзив', admin_url: 'Отвори панела',
+}
+
+export function plainToHtml(text: string): string {
   const p = 'font-size:15px;line-height:1.7;color:#374151;margin:0 0 14px'
   return text
     .replace(/\r\n/g, '\n').trim()
@@ -266,6 +272,8 @@ function plainToHtml(text: string): string {
     .map(par => {
       const safe = esc(par)
         .replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" style="color:#15803d">$1</a>')
+        .replace(/\{\{\s*(pdf_url|page_url|shop_url|review_url|admin_url)\s*\}\}/g, (_m, k: string) =>
+          `<a href="{{${k}}}" style="color:#15803d;font-weight:700">${LINK_LABELS[k]}</a>`)
         .replace(/\n/g, '<br>')
       return `<p style="${p}">${safe}</p>`
     })
@@ -299,6 +307,7 @@ export async function buildCustomEmail({
   // ✅ v12 — данни за пратката (тригер "Изпратена, но не доставена")
   vars.tracking_number = context?.tracking_number ? String(context.tracking_number) : '—'
   vars.courier         = courierName(context?.courier)
+  if (context?.order_id) vars.review_url = await reviewUrl(siteUrl, String(context.order_id))
   // ✅ v7 — валутен символ от settings (currency_symbol), не hardcoded €.
   if (context?.total != null) {
     const symbol = await getCurrencySymbol()
@@ -327,7 +336,7 @@ export async function buildCustomEmail({
 // ✅ v15 — иконата в горната лента следва наръчника
 const guideIcon = (slug?: string) => (slug?.includes('krastavi') ? '🥒' : '🍅')
 
-function wrapper(content: string, footerHtml: string = '', tagline: string = 'Denny Angelow — Агро Консултант', icon: string = '🍅') {
+export function wrapper(content: string, footerHtml: string = '', tagline: string = 'Denny Angelow — Агро Консултант', icon: string = '🍅') {
   return `
     <div style="font-family:'DM Sans',sans-serif;max-width:600px;margin:0 auto;color:#1a1a1a;background:#fff;border-radius:16px;overflow:hidden;box-shadow:0 4px 24px rgba(0,0,0,.08)">
       <div style="background-color:#0f1f16;background:linear-gradient(135deg,#0f1f16,#1b4332);padding:28px 32px;text-align:center">
