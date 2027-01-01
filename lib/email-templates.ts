@@ -204,15 +204,35 @@ async function unsubLink(email: string): Promise<string> {
 
 // ✅ v5 — footerText вече идва от settings.email_footer_text (редактируем
 // от Настройки → ✉️ Email настройки), вместо хардкоднат низ тук.
+// ✅ v16 — общ футър: контакти + защо получаваш писмото. Маркетинг писмата имат и „Отпиши се“.
+//    Писмата за поръчка са транзакционни: контакти, без отписване.
+async function contactBlock(reason: string, unsubscribeUrl?: string): Promise<string> {
+  const { replyTo } = await getEmailSettings()
+  let phone = ''
+  try {
+    const { data } = await supabaseAdmin.from('settings').select('value').eq('key', 'site_phone').maybeSingle()
+    phone = String(data?.value || '').trim()
+  } catch { /* без телефон */ }
+  const link = 'color:#15803d;text-decoration:none;font-weight:700'
+  const contacts = [
+    `<a href="${siteUrl}" style="${link}">dennyangelow.com</a>`,
+    `<a href="mailto:${esc(replyTo)}" style="${link}">${esc(replyTo)}</a>`,
+    phone ? `<a href="tel:${esc(phone.replace(/[^+\d]/g, ''))}" style="${link}">${esc(phone)}</a>` : '',
+  ].filter(Boolean).join(' &nbsp;·&nbsp; ')
+  return `
+    <div style="background-color:#f9fafb;border-top:1px solid #e5e7eb;padding:20px 24px;text-align:center">
+      <p style="font-size:13px;line-height:1.9;color:#374151;margin:0 0 8px">${contacts}</p>
+      <p style="font-size:12px;line-height:1.6;color:#9ca3af;margin:0">${reason}${unsubscribeUrl
+        ? `<br><a href="${unsubscribeUrl}" style="color:#9ca3af;text-decoration:underline">Отпиши се от тези писма</a>` : ''}</p>
+    </div>
+  `
+}
+
+export const orderFooter = () => contactBlock('Получаваш това писмо заради поръчка от dennyangelow.com.')
+
 async function footer(email: string): Promise<string> {
   const { footerText } = await getEmailSettings()
-  return `
-    <hr style="border:none;border-top:1px solid #e5e7eb;margin:32px 0">
-    <p style="font-size:12px;color:#9ca3af;text-align:center">
-      ${footerText}<br>
-      <a href="${await unsubLink(email)}" style="color:#9ca3af">Отпиши се тук</a>
-    </p>
-  `
+  return contactBlock(footerText, await unsubLink(email))
 }
 
 // ✅ НОВО (v3) — директен PDF линк вместо връщане към squeeze страницата.
@@ -595,8 +615,8 @@ export async function orderConfirmationEmail({ order, items }: any) {
   ).join('')
 
   const html = wrapper(`
-    <h2 style="color:#111;font-size:18px;margin-bottom:12px">Благодарим за поръчката!</h2>
-    <p style="font-size:14px;color:#4b5563;margin-bottom:8px">Здравейте, ${esc(order.customer_name)}. Поръчката ви е приета и ще бъде изпратена скоро.</p>
+    <h2 style="color:#111;font-size:20px;margin:0 0 12px">Благодарим за поръчката! 🌱</h2>
+    <p style="font-size:14px;color:#4b5563;margin-bottom:8px">Здравейте, ${esc(order.customer_name)}. Поръчката ви е приета и ще я подготвим за изпращане. Ако трябва нещо да се промени, отговорете на това писмо възможно най-скоро.</p>
     <p style="font-size:13px;color:#6b7280;margin:0 0 16px">Номер на поръчката: <strong>#${esc(order.order_number)}</strong></p>
     <div style="background:#f9fafb;padding:16px;border-radius:12px;margin-bottom:16px">
       <p style="font-size:13px;font-weight:700;margin-bottom:8px">ВАШАТА ПОРЪЧКА:</p>
@@ -606,7 +626,7 @@ export async function orderConfirmationEmail({ order, items }: any) {
     </div>
     <p style="font-size:13px;color:#6b7280">Доставка до: ${esc(order.customer_city)}, ${esc(order.customer_address)}</p>
     <p style="font-size:13px;color:#6b7280">Въпроси по поръчката? Пишете ни на <a href="mailto:${esc(replyTo)}" style="color:#16a34a">${esc(replyTo)}</a>.</p>
-  `)
+  `, await orderFooter())
 
   return { subject, html }
 }

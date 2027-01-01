@@ -15,6 +15,7 @@ import { getEmailSettings } from '@/lib/email-settings'
 import { createUnsubscribeToken } from '@/lib/unsubscribe-token'
 import { supabaseAdmin } from '@/lib/supabase'
 import { logEmail } from '@/lib/email-log'
+import { tagLinks } from '@/lib/email-links'
 
 export type EmailProvider = 'brevo' | 'ses'
 
@@ -60,7 +61,7 @@ async function unsubscribeHeaders(email: string): Promise<Record<string, string>
 export async function sendEmail(params: SendEmailParams): Promise<SESSendResult> {
   const { to, subject, tag, ref } = params
   try {
-    const result = await deliver(params)
+    const result = await deliver({ ...params, html: tagLinks(params.html, tag, ref) })
     await logEmail({ to_email: to, subject, category: tag, ref, status: 'sent', message_id: result.messageId })
     return result
   } catch (e: any) {

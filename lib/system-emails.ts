@@ -7,7 +7,7 @@
 import { supabaseAdmin } from '@/lib/supabase'
 import {
   orderConfirmationEmail, adminNotifyEmail, welcomeEmail, buildCustomEmail,
-  wrapper, plainToHtml, looksLikeHtml,
+  wrapper, plainToHtml, looksLikeHtml, orderFooter,
 } from '@/lib/email-templates'
 import { getCurrencySymbol } from '@/lib/currency'
 import { getEmailSettings } from '@/lib/email-settings'
@@ -48,7 +48,7 @@ export const SYSTEM_EMAILS: Record<SystemEmailKey, Meta> = {
     subject: 'Поръчка #{{order_number}} — Denny Angelow',
     body: `Здравейте, {{name}}.
 
-Благодарим за поръчката! Тя е приета и ще бъде изпратена скоро.
+Благодарим за поръчката! 🌱 Тя е приета и ще я подготвим за изпращане.
 
 {{items}}
 
@@ -78,11 +78,16 @@ export const SYSTEM_EMAILS: Record<SystemEmailKey, Meta> = {
     subject: '🚚 Поръчка {{order_number}} е изпратена',
     body: `Здравей, {{name}}!
 
-Поръчка {{order_number}} беше изпратена с {{courier}}.
+Добра новина: поръчка {{order_number}} пътува към теб с {{courier}}. 🚚
 
 {{tracking_box}}
 
-Доставката е 1-2 работни дни за цяла България.`,
+Обикновено пристига за 1-2 работни дни. Дръж телефона под ръка, за да не изпуснеш куриера.
+
+Въпрос за продукта или приложението му? Просто отговори на този имейл.
+
+Поздрави,
+Дени`,
   },
   pickup_reminder: {
     label: 'Напомняне за непотърсена пратка', when: 'Само когато натиснеш „📮 Напомни“ в поръчката',
@@ -91,11 +96,16 @@ export const SYSTEM_EMAILS: Record<SystemEmailKey, Meta> = {
     subject: 'Пратката ти те чака — поръчка {{order_number}}',
     body: `Здравей, {{name}}!
 
-Пратката по поръчка {{order_number}} ({{total}}) те чака в {{courier}}.
+Пратката по поръчка {{order_number}} ({{total}}) вече те чака в {{courier}}. 📦
 
 {{tracking_box}}
 
-Моля, вземи я, преди да бъде върната. Ако нещо ти пречи или имаш въпрос, просто отговори на този имейл.`,
+Вземи я при първа възможност, за да не бъде върната. Така продуктът ще е при теб, когато ти потрябва.
+
+Ако не можеш да стигнеш до офиса или адресът не е удобен, отговори на този имейл и ще намерим решение.
+
+Поздрави,
+Дени`,
     sms: 'Здравейте, {{name}}! Пратката по поръчка {{order_number}} ({{total}}) Ви чака в {{courier}}. Моля, вземете я, преди да бъде върната. Благодаря! Denny Angelow',
   },
   guide_delivery: {
@@ -196,13 +206,13 @@ async function orderVars(order: any, items: any[]): Promise<Record<string, strin
   }
 }
 
-async function renderText(subject: string, body: string, vars: Record<string, string>, icon: string) {
+async function renderText(subject: string, body: string, vars: Record<string, string>, icon: string, footerHtml = '') {
   let raw = looksLikeHtml(body) ? body : plainToHtml(body)
   // списъкът/рамката не бива да са вътре в <p>
   raw = raw.replace(/<p [^>]*>\s*(\{\{\s*(?:items|tracking_box)\s*\}\})\s*<\/p>/g, '$1')
   const content = fill(raw, vars, true).replace(/<p [^>]*>\s*<\/p>/g, '')
   const { senderTagline } = await getEmailSettings()
-  return { subject: oneLine(fill(subject, vars, false)), html: wrapper(content, '', senderTagline, icon) }
+  return { subject: oneLine(fill(subject, vars, false)), html: wrapper(content, footerHtml, senderTagline, icon) }
 }
 
 /** Досегашното писмо „изпратена“ — без промяна. */
@@ -239,6 +249,7 @@ export async function renderOrderEmail(key: OrderKey, order: any, items: any[], 
   return renderText(
     cfg.subject || meta.subject, cfg.body || meta.body,
     await orderVars(order, items), key === 'order_shipped' ? '🚚' : '📦',
+    key === 'admin_order' ? '' : await orderFooter(),
   )
 }
 

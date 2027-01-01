@@ -57,7 +57,8 @@ async function record(ev: any) {
 
 async function handle(ev: any) {
   await record(ev)
-  await trackEmail(ev?.['message-id'], String(ev?.event || ''), ev?.reason)
+  const ts = Number(ev?.ts_event)
+  await trackEmail(ev?.['message-id'], String(ev?.event || ''), ev?.reason, ts > 0 ? new Date(ts * 1000).toISOString() : undefined)
   const name  = String(ev?.event || '')
   const email = String(ev?.email || '').toLowerCase().trim()
   const now   = new Date().toISOString()

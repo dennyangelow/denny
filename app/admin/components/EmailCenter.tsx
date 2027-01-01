@@ -44,7 +44,8 @@ function Periods({ days, set }: { days: number; set: (d: number) => void }) {
 
 export function EmailDashboard({ onProblems }: { onProblems: (days: number) => void }) {
   const [days, setDays] = useState(30)
-  const { data, error, load } = useData<any>(`/api/email-center?days=${days}`)
+  const [forced, setForced] = useState(0)
+  const { data, error, load } = useData<any>(`/api/email-center?days=${days}${forced ? `&sync=1&n=${forced}` : ''}`)
   if (error) return <div style={{ padding: 20, color: '#b91c1c' }}>{error} <button type="button" style={chip(false)} onClick={load}>Опитай пак</button></div>
   if (!data) return <div style={{ padding: 20, color: '#9ca3af' }}>Зареждане…</div>
   const t = data.total
@@ -53,8 +54,8 @@ export function EmailDashboard({ onProblems }: { onProblems: (days: number) => v
   const tiles: [string, string | number, string][] = [
     ['Пратени', t.sent, ''],
     ['Доставени', pct(t.delivered, t.tracked), t.tracked ? `${t.delivered} от ${t.tracked}` : 'още няма проследени'],
-    ['Отворени', pct(t.opened, t.openable), t.openable ? `${t.opened} от ${t.openable}` : ''],
-    ['Кликнали', pct(t.clicked, t.openable), t.openable ? `${t.clicked} от ${t.openable}` : ''],
+    ['Отворени', pct(t.opened, t.tracked), t.tracked ? `${t.opened} от ${t.tracked}` : ''],
+    ['Кликнали', pct(t.clicked, t.tracked), t.tracked ? `${t.clicked} от ${t.tracked}` : ''],
     ['Проблеми', data.problems.total, `${data.problems.failed} грешки · ${data.problems.other} спрени/отложени`],
     ['Отписали се', t.unsubscribed, ''],
   ]
@@ -62,16 +63,21 @@ export function EmailDashboard({ onProblems }: { onProblems: (days: number) => v
     <div style={{ padding: 14 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
         <Periods days={days} set={setDays} />
-        <button type="button" style={chip(false)} onClick={load}>↻ Обнови</button>
+        <button type="button" style={chip(false)} onClick={() => setForced(Date.now())}>↻ Обнови</button>
       </div>
       {(badBounce || badSpam) && (
         <div style={{ ...card, background: '#fef2f2', borderColor: '#fecaca', color: '#b91c1c', padding: 12, marginBottom: 12, fontSize: 13.5, fontWeight: 700 }}>
           ⚠️ {badSpam ? 'Има твърде много спам оплаквания.' : 'Има твърде много невалидни адреси.'} Спри кампаниите, докато не се оправи.
         </div>
       )}
+      {data.sync?.error && (
+        <div style={{ ...card, background: '#fef2f2', borderColor: '#fecaca', color: '#b91c1c', padding: 12, marginBottom: 12, fontSize: 13 }}>
+          Статистиката не можа да се вземе от Brevo: {data.sync.error}
+        </div>
+      )}
       {data.noEvents && (
         <div style={{ ...card, background: '#fffbeb', borderColor: '#fde68a', color: '#92400e', padding: 12, marginBottom: 12, fontSize: 13 }}>
-          Brevo още не е върнал нито едно потвърждение за тези писма. Провери дали последната версия е качена на живия сайт.
+          Още няма потвърждение от Brevo за тези писма. Натисни „Обнови“ след минута.
         </div>
       )}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 10 }}>
@@ -86,22 +92,25 @@ export function EmailDashboard({ onProblems }: { onProblems: (days: number) => v
       </div>
       {t.untracked > 0 && (
         <div style={{ fontSize: 12, color: '#6b7280', marginTop: 8 }}>
-          {t.untracked} по-стари писма (отпреди новия дневник) нямат потвърждение за доставка и не влизат в „Доставени“.
+          {t.untracked} по-стари писма нямат данни за доставка и отваряне и не влизат в процентите.
         </div>
       )}
+      {data.money && <Money m={data.money} />}
       {data.carts && <Carts c={data.carts} />}
       <div style={{ fontWeight: 800, fontSize: 15, margin: '20px 0 8px' }}>По писма и кампании</div>
       <div style={{ ...card, overflowX: 'auto' }}>
         <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-          <thead><tr>{['Писмо', 'Пратени', 'Отворени', 'Кликнали', 'Грешки', 'Не са пратени'].map(h => <th key={h} style={th}>{h}</th>)}</tr></thead>
+          <thead><tr>{['Писмо', 'Пратени', 'Отворени', 'Кликнали', 'Поръчки', '€', 'Грешки', 'Не са пратени'].map(h => <th key={h} style={th}>{h}</th>)}</tr></thead>
           <tbody>
-            {data.emails.length === 0 && <tr><td style={{ ...td, color: '#9ca3af' }} colSpan={6}>Още няма писма за този период.</td></tr>}
+            {data.emails.length === 0 && <tr><td style={{ ...td, color: '#9ca3af' }} colSpan={8}>Още няма писма за този период.</td></tr>}
             {data.emails.map((e: any) => (
               <tr key={e.name}>
                 <td style={{ ...td, fontWeight: 700 }}>{e.name}</td>
                 <td style={td}>{e.sent}</td>
-                <td style={td}>{pct(e.opened, e.openable)}</td>
-                <td style={td}>{pct(e.clicked, e.openable)}</td>
+                <td style={td}>{pct(e.opened, e.tracked)}</td>
+                <td style={td}>{pct(e.clicked, e.tracked)}</td>
+                <td style={{ ...td, color: e.orders ? '#166534' : '#9ca3af' }}>{e.orders}</td>
+                <td style={{ ...td, fontWeight: 700, color: e.money ? '#166534' : '#9ca3af' }}>{e.money ? e.money.toFixed(2) : '0'}</td>
                 <td style={{ ...td, color: e.failed + e.bounced ? '#b91c1c' : '#9ca3af' }}>{e.failed + e.bounced}</td>
                 <td style={{ ...td, color: '#9ca3af' }}>{e.skipped}</td>
               </tr>
@@ -109,8 +118,46 @@ export function EmailDashboard({ onProblems }: { onProblems: (days: number) => v
           </tbody>
         </table>
       </div>
-      <div style={{ fontSize: 11.5, color: '#9ca3af', marginTop: 8 }}>Без писмата до теб и тестовете. „Отворени“ е приблизително — някои пощи отварят писмата сами.</div>
+      <div style={{ fontSize: 11.5, color: '#9ca3af', marginTop: 8 }}>Без писмата до теб и тестовете. „Отворени“ е приблизително — някои пощи отварят писмата сами.{data.sync?.at ? ` Последна проверка в Brevo: ${new Date(data.sync.at).toLocaleString('bg-BG', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}.` : ''}</div>
     </div>
+  )
+}
+
+function Money({ m }: { m: any }) {
+  const [open, setOpen] = useState(false)
+  const tiles: [string, string | number, string][] = [
+    ['Директни', m.direct, 'поръчали веднага от писмото'],
+    ['Повлияни', m.influenced, 'до 5 дни след клик'],
+    ['Очаквани', `${m.expected.toFixed(2)} €`, 'всички без отказаните'],
+    ['Получени', `${m.received.toFixed(2)} €`, 'с отбелязана доставка'],
+  ]
+  return (
+    <>
+      <div style={{ fontWeight: 800, fontSize: 15, margin: '20px 0 8px' }}>💶 Пари от писмата</div>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 10 }}>
+        {tiles.map(([name, value, sub]) => (
+          <button key={name} type="button" onClick={() => setOpen(o => !o)} style={{ ...card, padding: 12, textAlign: 'left', fontFamily: 'inherit', cursor: 'pointer' }}>
+            <div style={{ fontSize: 11, color: '#9ca3af', textTransform: 'uppercase', fontWeight: 700 }}>{name}</div>
+            <div style={{ fontSize: 20, fontWeight: 800, color: '#111' }}>{value}</div>
+            <div style={{ fontSize: 11.5, color: '#9ca3af' }}>{sub}</div>
+          </button>
+        ))}
+      </div>
+      {open && (
+        <div style={{ ...card, marginTop: 10 }}>
+          {m.list.length === 0 && <div style={{ padding: 14, color: '#9ca3af', fontSize: 13 }}>Още няма поръчки от писма за този период.</div>}
+          {m.list.map((o: any) => (
+            <div key={o.order_number} style={{ display: 'flex', gap: 12, flexWrap: 'wrap', padding: '11px 14px', borderTop: '1px solid #f3f4f6' }}>
+              <div style={{ width: 92, fontSize: 12, color: '#9ca3af' }}>{new Date(o.at).toLocaleString('bg-BG', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</div>
+              <div style={{ flex: 1, minWidth: 200, overflowWrap: 'anywhere' }}>
+                <div style={{ fontSize: 13.5, fontWeight: 700 }}>{o.order_number} · {o.name} · {o.total.toFixed(2)} €</div>
+                <div style={{ fontSize: 12.5, color: '#6b7280' }}>{o.type === 'direct' ? 'Директно' : 'Повлияно'} от: {o.letter}</div>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </>
   )
 }
 

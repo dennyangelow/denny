@@ -1,4 +1,6 @@
-// middleware.ts — v15
+// middleware.ts — v16
+// ✅ v16: публичен POST /api/webhooks/brevo (route-ът сам проверява BREVO_WEBHOOK_SECRET).
+//    ⚠️ Не махай този ред — без него Brevo получава 401 и няма „доставено/отворено/кликнато“.
 // ✅ v14 → v15 (сигурност) — fail-closed по подразбиране:
 //    Преди: защитата работеше със СПИСЪК от префикси (PROTECTED_API_PREFIXES)
 //    — всеки нов или забравен route оставаше отворен. Така останаха публични
@@ -75,6 +77,7 @@ function isPublicApiRequest(pathname: string, method: string): boolean {
   // ✅ SES → SNS webhook: няма admin cookie, вика се от Amazon SNS директно.
   //    Собствената защита е вградена в самия route (SNS subscription flow).
   if (pathname === '/api/webhooks/ses' && method === 'POST')                       return true
+  if (pathname === '/api/webhooks/brevo' && method === 'POST')                     return true
   // ✅ Abandoned-cart tracking: вика се от клиента (CartSystem.tsx) докато
   //    пише в checkout формата, преди да има admin сесия — POST за draft
   //    запис, DELETE при успешна поръчка. И двата остават публични.

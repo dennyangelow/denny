@@ -20,6 +20,7 @@
 
 import { NextRequest, NextResponse } from 'next/server'
 import { processDueEnrollments } from '@/lib/automations'
+import { syncBrevoEvents } from '@/lib/brevo-sync'
 
 export const maxDuration = 60
 
@@ -36,6 +37,8 @@ export async function GET(req: NextRequest) {
   }
 
   const result = await processDueEnrollments(150)
+  // статистиката от Brevo — грешка тук не спира писмата
+  await syncBrevoEvents({ days: 3 }).catch(e => console.error('[tick] brevo-sync:', e?.message || e))
 
   return NextResponse.json({
     success: true,

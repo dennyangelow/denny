@@ -1,10 +1,14 @@
-// app/api/email-center/route.ts — v3
+// app/api/email-center/route.ts — v5
+// v5: пари от писмата (директни и повлияни поръчки).
+// v4: доставени, отворени и кликнали се смятат върху едни и същи писма.
 // v3: отваряния/кликове и за по-старите писма от сериите; „Проблеми“ в таблото = списъкът в дневника.
 // v2: процентите са само върху проследявани писма (старите от архива не влизат) + колички.
 // Табло и дневник от един източник: email_messages. Админ (middleware + проверка).
 import { NextRequest, NextResponse } from 'next/server'
 import { supabaseAdmin } from '@/lib/supabase'
 import { isAdminRequest } from '@/lib/admin-guard'
+import { syncBrevoEvents } from '@/lib/brevo-sync'
+import { emailOrders } from '@/lib/email-revenue'
 
 export const dynamic = 'force-dynamic'
 
@@ -25,12 +29,10 @@ const flags = (m: any) => ({
   unsubscribed: !!m.unsubscribed_at,
 })
 
-// Старите писма от сериите имаха проследяване на отваряне и клик (email_logs), но не и на доставка.
-const OPEN_TRACKED = ['guide', 'guide_series', 'cart', 'post_order']
 const isTest = (m: any) => m.category === 'test' || String(m.subject || '').startsWith('[ТЕСТ]')
 const PROBLEM = ['failed', 'skipped', 'waiting']
 
-const empty = () => ({ sent: 0, tracked: 0, openable: 0, delivered: 0, opened: 0, clicked: 0, failed: 0, skipped: 0, bounced: 0, spam: 0, unsubscribed: 0, untracked: 0 })
+const empty = () => ({ sent: 0, tracked: 0, delivered: 0, opened: 0, clicked: 0, failed: 0, skipped: 0, bounced: 0, spam: 0, unsubscribed: 0, untracked: 0 })
 type Counts = ReturnType<typeof empty>
 
 function add(c: Counts, m: any) {
@@ -38,18 +40,12 @@ function add(c: Counts, m: any) {
   if (m.status === 'failed') { c.failed++; return }
   c.sent++
   const f = flags(m)
-  // Всеки процент се смята само върху писмата, за които такова събитие изобщо може да дойде.
-  if (m.tracked) {
-    c.tracked++
-    for (const k of ['delivered', 'bounced', 'spam', 'unsubscribed'] as const) if (f[k]) c[k]++
-  } else {
-    c.untracked++
-  }
-  if (m.tracked || (m.message_id && OPEN_TRACKED.includes(m.category))) {
-    c.openable++
-    if (f.opened) c.opened++
-    if (f.clicked) c.clicked++
-  }
+  // Трите процента са върху едни и същи писма (така „отворени“ никога не са повече от „доставени“):
+  // писмата от новия дневник, всички пратени през Brevo и по-старите, за които има някакво събитие.
+  const measurable = m.tracked || f.delivered || f.bounced || String(m.message_id || '').includes('@smtp-relay')
+  if (!measurable) { c.untracked++; return }
+  c.tracked++
+  for (const k of ['delivered', 'opened', 'clicked', 'bounced', 'spam', 'unsubscribed'] as const) if (f[k]) c[k]++
 }
 
 function state(m: any): [string, string] {
@@ -105,6 +101,23 @@ async function buildList(rows: any[], names: Map<string, string>, since: string)
 }
 const isProblem = (m: { state: string; test: boolean }) => !m.test && PROBLEM.includes(m.state)
 
+// Поръчки и евро от писмата. Грешка тук не спира таблото.
+async function revenue(since: string, names: Map<string, string>) {
+  try {
+    const list = (await emailOrders(since)).map(({ message, ...o }) => ({ ...o, letter: label(message, names) }))
+    const sum = (l: typeof list) => Math.round(l.reduce((s, o) => s + o.total, 0) * 100) / 100
+    return {
+      direct: list.filter(o => o.type === 'direct').length,
+      influenced: list.filter(o => o.type === 'influenced').length,
+      expected: sum(list), received: sum(list.filter(o => o.status === 'delivered')),
+      list,
+    }
+  } catch (e: any) {
+    console.error('[email-center] приходи:', e?.message || e)
+    return null
+  }
+}
+
 // Колички: записват се, щом клиентът напише телефон или имейл на касата.
 async function cartStats(since: string) {
   const { data, error } = await supabaseAdmin.from('abandoned_carts')
@@ -135,6 +148,8 @@ export async function GET(req: NextRequest) {
   const q = req.nextUrl.searchParams
   const days = Math.min(365, Math.max(1, parseInt(q.get('days') || '30', 10) || 30))
   const since = new Date(Date.now() - days * 86_400_000).toISOString()
+  // първо наваксваме от Brevo, после четем (най-често веднъж на 5 мин; „Обнови“ → веднага)
+  const sync = await syncBrevoEvents({ days, force: q.get('sync') === '1' }).catch(() => null)
 
   const rows: any[] = []
   for (let from = 0; from < 30_000; from += 1000) {
@@ -179,8 +194,16 @@ export async function GET(req: NextRequest) {
   const problems = (await buildList(rows, names, since)).filter(isProblem)
   const failed = problems.filter(m => m.state === 'failed').length
 
+  const money = await revenue(since, names)
+  for (const o of money?.list || []) if (!byName.has(o.letter)) byName.set(o.letter, empty())
+  const perLetter = (name: string) => {
+    const mine = (money?.list || []).filter(o => o.letter === name)
+    return { orders: mine.length, money: Math.round(mine.reduce((s, o) => s + o.total, 0) * 100) / 100 }
+  }
+
   return NextResponse.json({
-    days, total, noEvents, problems: { total: problems.length, failed, other: problems.length - failed }, carts: await cartStats(since),
-    emails: Array.from(byName.entries()).map(([name, c]) => ({ name, ...c })).sort((a, b) => b.sent - a.sent),
+    money,
+    days, total, noEvents, sync, problems: { total: problems.length, failed, other: problems.length - failed }, carts: await cartStats(since),
+    emails: Array.from(byName.entries()).map(([name, c]) => ({ name, ...c, ...perLetter(name) })).sort((a, b) => b.money - a.money || b.sent - a.sent),
   })
 }
