@@ -659,6 +659,7 @@ export default function OwnProduktClient({
             <div style={{ marginBottom: 32 }}>
               <OffersShowcase
                 offers={marketingSettings.offers}
+                largeCard={marketingSettings.large_card}
                 products={atlasProducts}
                 context="product"
                 currentProductId={product.id}

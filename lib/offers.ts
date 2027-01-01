@@ -30,7 +30,11 @@ export type TriggerType = 'always' | 'product_in_cart' | 'cart_above' | 'cart_be
 export interface ShowcaseCardPick { product_id: string; qty: number }
 export interface ShowcaseCard { id: string; image_url: string; label?: string; featured?: boolean; preset_picks: ShowcaseCardPick[] }
 
+// настройки на общата карта за големи пакети („Маркетинг“)
+export interface LargeCardSettings { enabled?: boolean; show_price?: boolean; form_title?: string; perks?: string; perks_big?: string; image_url?: string; title?: string; subtitle?: string; cta_label?: string; default_paid?: number }
+
 export interface UpsellOffer {
+  in_large_card?: boolean          // undefined/true = участва в картата за големи пакети
   id: string; type: OfferType; active: boolean
   title: string; description: string; emoji: string; image_url?: string
   badge_text?: string; badge_color?: string
@@ -62,6 +66,7 @@ export interface MarketingSettings {
   upsell_enabled: boolean; cross_sell_enabled: boolean; post_purchase_enabled: boolean
   progress_bar_enabled: boolean; progress_goal_amount: number; progress_goal_label: string
   post_purchase_delay: number; offers: UpsellOffer[]
+  large_card?: LargeCardSettings
 }
 
 export interface OfferVariantLike {

@@ -54,6 +54,7 @@ export interface UpsellOffer {
                                                 //    'proportional' = авто-разбивка по съотношение на платеното,
                                                 //    повтаря се на всеки нов праг (виж lib/offers.ts)
   sort_order: number
+  in_large_card?: boolean
   show_on_homepage?: boolean       // ✅ undefined/true = показва се във витрината "🎁" на началната. false = скрита
                                     //    само от homepage витрината, но си остава напълно активна навсякъде другаде.
   display_style?: 'interactive' | 'showcase'  // ✅ 'interactive' (default) = степъри. 'showcase' = готови карти (виж по-долу).
@@ -64,6 +65,7 @@ export interface UpsellOffer {
 }
 
 export interface MarketingSettings {
+  large_card?: { enabled?: boolean; show_price?: boolean; form_title?: string; perks?: string; perks_big?: string; image_url?: string; title?: string; subtitle?: string; cta_label?: string; default_paid?: number }
   upsell_enabled: boolean
   cross_sell_enabled: boolean
   post_purchase_enabled: boolean
@@ -724,6 +726,12 @@ function OfferCard({ offer, index, total, onUpdate, onDelete, onMove, products, 
               <div style={{ position: 'absolute', top: 2, left: offer.show_on_homepage !== false ? 20 : 2, width: 20, height: 20, borderRadius: '50%', background: '#fff', transition: 'left .2s', boxShadow: '0 1px 3px rgba(0,0,0,.2)' }} />
             </div>
           </div>
+          {offer.type === 'bundle' && Number(offer.bundle_requirements?.[0]?.size_liters) === 20 && (offer.bundle_requirements?.[0]?.qty || 0) >= 5 && (
+            <label style={{ marginTop: 12, display: 'flex', gap: 10, alignItems: 'center', padding: '10px 14px', background: '#f8fafc', border: '1.5px solid #e2e8f0', borderRadius: 12, fontSize: 12.5, fontWeight: 700, cursor: 'pointer' }}>
+              <input type="checkbox" checked={offer.in_large_card !== false} onChange={e => onUpdate({ in_large_card: e.target.checked })} />
+              Участва в картата за големи пакети (без тик се показва като отделна оферта)
+            </label>
+          )}
           <div style={{ marginTop: 12 }}><Label>Заглавие *</Label><Field value={offer.title} onChange={v => onUpdate({ title: v })} placeholder="Добави 20л и спести 15%" /></div>
           <div style={{ marginTop: 12 }}><Label>Описание</Label><Field value={offer.description} onChange={v => onUpdate({ description: v })} placeholder="Кратко убедително съобщение..." rows={2} /></div>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginTop: 12 }}>
@@ -1079,6 +1087,7 @@ export function MarketingTab() {
 
   const updateOffer = useCallback((id: string, patch: Partial<UpsellOffer>) =>
     setSettings(s => ({ ...s, offers: s.offers.map(o => o.id === id ? { ...o, ...patch } : o) })), [])
+  const setLargeCard = (patch: NonNullable<MarketingSettings['large_card']>) => setSettings(s => ({ ...s, large_card: { ...s.large_card, ...patch } }))
   const deleteOffer = useCallback((id: string) => setSettings(s => ({ ...s, offers: s.offers.filter(o => o.id !== id) })), [])
   const addOffer    = useCallback((type: UpsellOffer['type']) => setSettings(s => ({ ...s, offers: [...s.offers, EMPTY_OFFER(type, s.offers.length)] })), [])
   const moveOffer   = useCallback((index: number, dir: 1 | -1) => setSettings(s => {
@@ -1229,6 +1238,31 @@ export function MarketingTab() {
             {/* ── Оферти ── */}
             {section === 'offers' && (
               <>
+                <div className="mkt-card">
+                  <p className="mkt-title">Карта за големи пакети</p>
+                  <p className="mkt-sub">Общата карта за туби по 20 л. Празно поле = текстът по подразбиране. Натисни „Запази“ след промяна.</p>
+                  <Toggle checked={settings.large_card?.enabled !== false} onChange={v => setLargeCard({ enabled: v })} label="Покажи картата" sublabel="Изключена: скрива се от сайта, а офертите продължават да важат в количката" />
+                  {(() => {
+                    const inCard = settings.offers.filter(o => o.active && o.in_large_card !== false && o.show_on_homepage !== false && o.type === 'bundle' && Number(o.bundle_requirements?.[0]?.size_liters) === 20 && (o.bundle_requirements?.[0]?.qty || 0) >= 5)
+                    return (
+                      <div style={{ margin: '12px 0', padding: '10px 14px', borderRadius: 12, fontSize: 12.5, background: inCard.length ? '#f0fdf4' : '#fffbeb', color: inCard.length ? '#166534' : '#92400e' }}>
+                        {inCard.length
+                          ? <>Пакетите идват от тези оферти:{inCard.map(o => <div key={o.id}>• {o.title}</div>)}</>
+                          : 'Картата НЕ се показва: няма включена bundle оферта за поне 5 туби по 20 л с тик „Участва в картата“.'}
+                      </div>
+                    )
+                  })()}
+                  <p className="mkt-sub">Сивият текст в празните полета е този по подразбиране. Пиши върху него, за да го смениш.</p>
+                  <Toggle checked={settings.large_card?.show_price !== false} onChange={v => setLargeCard({ show_price: v })} label="Показвай цената" sublabel="Изчислява се от цените на 20 л туби в „Продукти“" />
+                  <ImageUpload value={settings.large_card?.image_url || ''} onChange={v => setLargeCard({ image_url: v })} folder="marketing" label="Снимка на тубите (PNG без фон)" height={140} nameHint="atlas-terra-amino-nitro-tubi-20-litra" />
+                  <div style={{ marginTop: 12 }}><Label hint="Текстът след знака | отива на втори ред, откроен">Заглавие</Label><Field value={settings.large_card?.title || ''} onChange={v => setLargeCard({ title: v })} placeholder="Atlas Terra в туби по 20 л | до 40% подарък" /></div>
+                  <div style={{ marginTop: 12 }}><Label>Подзаглавие</Label><Field value={settings.large_card?.subtitle || ''} onChange={v => setLargeCard({ subtitle: v })} placeholder="Течен биостимулант за фермери и големи площи. Комбинирай тубите Terra, AMINO и NITRO според културите си." /></div>
+                  <div style={{ marginTop: 12 }}><Label hint="Празно = „Искам +120 л подарък“. Свой текст получава накрая „за 420 л“">Текст на бутона</Label><Field value={settings.large_card?.cta_label || ''} onChange={v => setLargeCard({ cta_label: v })} placeholder="Искам +120 л подарък" /></div>
+                  <div style={{ marginTop: 12 }}><Label>Текст над полетата</Label><Field value={settings.large_card?.form_title || ''} onChange={v => setLargeCard({ form_title: v })} placeholder="Остави телефон и ще ти се обадя" /></div>
+                  <div style={{ marginTop: 12 }}><Label>Доставка и плащане (под 300 л)</Label><Field value={settings.large_card?.perks || ''} onChange={v => setLargeCard({ perks: v })} placeholder="Безплатна доставка · Плащане при доставка" /></div>
+                  <div style={{ marginTop: 12 }}><Label>Доставка и плащане (300 л и нагоре)</Label><Field value={settings.large_card?.perks_big || ''} onChange={v => setLargeCard({ perks_big: v })} placeholder="Безплатна лична доставка от нас, не с Еконт · Плащане при доставка" /></div>
+                  <div style={{ marginTop: 12 }}><Label>Избран по подразбиране (платени литри)</Label><Field type="number" value={settings.large_card?.default_paid || ''} onChange={v => setLargeCard({ default_paid: Number(v) || undefined })} placeholder="300" /></div>
+                </div>
                 {(['cart_upsell', 'cross_sell', 'bundle', 'post_purchase'] as UpsellOffer['type'][]).map(type => {
                   const meta = TYPE_META[type]
                   const typeOffers = settings.offers.filter(o => o.type === type)

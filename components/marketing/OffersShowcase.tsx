@@ -37,6 +37,7 @@ export interface CartAddPayload {
 }
 
 interface Props {
+  largeCard?: import('@/lib/offers').LargeCardSettings
   offers?: UpsellOffer[]         // ако не е подаден — компонентът сам взима /api/marketing
   products: ShowcaseProduct[]
   context: 'homepage' | 'product'
@@ -515,7 +516,7 @@ function OfferPromoCard({
 
 // ─── Основен компонент ─────────────────────────────────────────────────────────
 export default function OffersShowcase({
-  offers, products, context, currentProductId, currentVariantId, currencySymbol = '€',
+  offers, products, context, currentProductId, currentVariantId, currencySymbol = '€', largeCard,
 }: Props) {
   const cartItems = useLiveCartItems()
   const resolvedOffers = useSelfFetchedOffers(offers)
@@ -552,7 +553,7 @@ export default function OffersShowcase({
           />
         ))}
       </div>
-      <LargePackages offers={relevant.filter(isLargePackage)} products={products} />
+      <LargePackages offers={relevant.filter(isLargePackage)} products={products} settings={largeCard} />
     </section>
   )
 }

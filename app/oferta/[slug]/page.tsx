@@ -41,7 +41,7 @@ export default async function Landing({ params }: { params: { slug: string } }) 
     supabaseAdmin.from('marketing_settings').select('config').eq('id', 1).maybeSingle(),
     supabaseAdmin.from('products').select('id, variants:product_variants(size_liters, price)'),
   ])
-  const offers = ((mk.data?.config as any)?.offers || []).filter((o: any) => o.active && o.type === 'bundle' && Number(o.bundle_requirements?.[0]?.size_liters) === 20 && o.bundle_requirements[0].qty >= 5)
+  const offers = ((mk.data?.config as any)?.offers || []).filter((o: any) => o.active && o.in_large_card !== false && o.type === 'bundle' && Number(o.bundle_requirements?.[0]?.size_liters) === 20 && o.bundle_requirements[0].qty >= 5)
 
   const hasForm = page.blocks.some(b => b.type === 'form')
   const reviews = page.blocks.some(b => b.type === 'reviews')
@@ -68,7 +68,7 @@ export default async function Landing({ params }: { params: { slug: string } }) 
       case 'faq': return wrap(i, b, pairs(b.body).map(([q, a], j) => <details key={j}><summary>{q}</summary><p>{a}</p></details>))
       case 'cta': return wrap(i, b, <><p>{b.body}</p>{cta(b.button)}</>)
       case 'reviews': return reviews.length ? wrap(i, b, <div className="l-grid">{reviews.map((r, j) => <div key={j} className="l-card"><span aria-label={`Оценка ${r.rating} от 5`}>{'★'.repeat(r.rating)}</span><p>{r.text}</p><b>{r.author_name}</b><small>{r.author_location}</small></div>)}</div>) : null
-      case 'packages': return <section key={i}><div className="l-in"><LargePackages offers={offers} products={(all.data || []) as any} /></div></section>
+      case 'packages': return <section key={i}><div className="l-in"><LargePackages offers={offers} products={(all.data || []) as any} settings={(mk.data?.config as any)?.large_card} /></div></section>
       case 'products': return wrap(i, b, <div className="l-grid">{(own.data || []).filter(p => b.slugs?.includes(p.slug)).map(p => card(p, <a className="l-btn" href={`/products/${p.slug}`}>Виж и поръчай</a>))}</div>)
       case 'affiliate': return wrap(i, b, <div className="l-grid">{(aff.data || []).filter(p => b.slugs?.includes(p.slug)).map(p => card(p, <AffLink href={p.affiliate_url} partner={p.partner} slug={p.slug} />))}</div>)
       case 'form': return <LeadForm key={i} page={page.slug} title={b.title} button={b.button} />

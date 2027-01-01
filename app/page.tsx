@@ -1400,6 +1400,7 @@ export default async function HomePage() {
                 <div className="atlas-offers-wrap">
                   <OffersShowcase
                     offers={marketingSettings.offers}
+                    largeCard={marketingSettings.large_card}
                     products={atlasProducts}
                     context="homepage"
                     currencySymbol={settings.currency_symbol}
