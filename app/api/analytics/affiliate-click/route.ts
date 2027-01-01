@@ -240,7 +240,7 @@ export async function GET() {
       countSince(since7Utc),
       countSince(todayStartUtc),
       countSince(since90Utc),
-      fetchDetailRows(since90Utc),
+      fetchDetailRows('1970-01-01T00:00:00Z'),   // всички редове, за да е вярно „Общо“
     ])
 
     if (totalRes.error)  throw totalRes.error
@@ -255,11 +255,23 @@ export async function GET() {
     const byPartner:      Record<string, number> = {}
     const byProduct:      Record<string, number> = {}
     const bySource:       Record<string, number> = {}
-    const productDetails: Record<string, { total: number; last30: number; last7: number; today: number }> = {}
+    const productDetails: Record<string, { total: number; last90: number; last30: number; last7: number; today: number }> = {}
     const byDay:          Record<string, number> = {}
     const byHour:         Record<number, number> = {}
     const slugsByPartner: Record<string, Set<string>> = {}
 
+    const slugPartner: Record<string, Record<string, number>> = {}
+    // категориите се разпознават по таблицата category_links; имената — от нея и от affiliate_products
+    const [cats, prods] = await Promise.all([
+      supabaseAdmin.from('category_links').select('slug, label'),
+      supabaseAdmin.from('affiliate_products').select('slug, name'),
+    ])
+    if (cats.error)  console.warn('[affiliate-click GET] category_links:', cats.error.message)
+    if (prods.error) console.warn('[affiliate-click GET] affiliate_products:', prods.error.message)
+    const names: Record<string, string> = {}
+    for (const p of prods.data || []) if (p.slug) names[p.slug] = p.name
+    const categorySlugs = new Set<string>()
+    for (const c of cats.data || []) if (c.slug) { categorySlugs.add(c.slug); names[c.slug] = c.label }
     for (let h = 0; h < 24; h++) byHour[h] = 0
 
     for (const click of detailRes.data || []) {
@@ -269,7 +281,7 @@ export async function GET() {
       const clickDate = new Date(click.created_at)
       const bgDay     = toBulgarianDate(clickDate)
       const product   = rawSlug.trim()
-      const partner   = click.partner?.trim() || '(unknown)'
+      const partner   = categorySlugs.has(product) ? 'category' : click.partner?.trim() || '(unknown)'
       const source    = click.source?.trim() || '(direct)'
 
       byPartner[partner] = (byPartner[partner] || 0) + 1
@@ -278,11 +290,15 @@ export async function GET() {
 
       if (!slugsByPartner[partner]) slugsByPartner[partner] = new Set()
       slugsByPartner[partner].add(product)
+      if (!slugPartner[product]) slugPartner[product] = {}
+      slugPartner[product][partner] = (slugPartner[product][partner] || 0) + 1
 
       if (!productDetails[product]) {
-        productDetails[product] = { total: 0, last30: 0, last7: 0, today: 0 }
+        productDetails[product] = { total: 0, last90: 0, last30: 0, last7: 0, today: 0 }
       }
       productDetails[product].total++
+
+      if (bgDay >= bgDate90) productDetails[product].last90++
 
       if (bgDay >= bgDate30) productDetails[product].last30++
       if (bgDay >= bgDate7)  productDetails[product].last7++
@@ -298,10 +314,9 @@ export async function GET() {
 
     const topProducts = Object.entries(productDetails)
       .sort(([, a], [, b]) => b.last30 - a.last30)
-      .slice(0, 30)
       .map(([slug, stats]) => {
-        const partner = Object.entries(slugsByPartner)
-          .find(([, slugSet]) => slugSet.has(slug))?.[0] || null
+        // типът е партньорът с НАЙ-МНОГО кликове за този продукт
+        const partner = Object.entries(slugPartner[slug] || {}).sort((a, b) => b[1] - a[1])[0]?.[0] || null
         return { slug, partner, ...stats }
       })
 
@@ -331,8 +346,16 @@ export async function GET() {
       count: byHour[h] || 0,
     }))
 
+    const byMonth: Record<string, number> = {}
+    for (const [day, n] of Object.entries(byDay)) byMonth[day.slice(0, 7)] = (byMonth[day.slice(0, 7)] || 0) + n
+    const monthlyChart = Object.entries(byMonth).sort().map(([date, count]) => ({ date, count }))
+
     return NextResponse.json({
       total,
+      monthlyChart,
+      names,
+      times: (detailRes.data || []).map(r => r.created_at),
+      clicks: (detailRes.data || []).map(r => [r.created_at, r.product_slug, r.source || '']),
       last30days:  total30,
       last7days:   total7,
       today:       totalToday,

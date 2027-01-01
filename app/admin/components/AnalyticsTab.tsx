@@ -26,7 +26,7 @@ import { CustomerInsights } from './CustomerInsights'
 import { computeCustomerStats } from './customerStats'
 import {
   type Range, RANGE_OPTIONS, getRangeLabel, calcTrend,
-  filterByRange, filterPrevPeriod, buildRevenueChart, getXAxisInterval,
+  filterByRange, buildRevenueChart, getXAxisInterval,
   toBulgarianDateStr, toBulgarianHour, getCurrentBulgarianHour,
   bgDateNDaysAgo,
 } from './rangeUtils'
@@ -50,11 +50,15 @@ interface AffiliateDetail {
   last90days:     number
   byProduct:      Record<string, number>
   byPartner:      Record<string, number>
-  productDetails: Record<string, { total: number; last30: number; last7: number; today: number }>
-  topProducts:    { slug: string; partner?: string | null; total: number; last30: number; last7: number; today: number }[]
+  productDetails: Record<string, { total: number; last90: number; last30: number; last7: number; today: number }>
+  topProducts:    { slug: string; partner?: string | null; total: number; last90: number; last30: number; last7: number; today: number }[]
   topPartners:    { name: string; count: number }[]
   dailyChart:     { date: string; count: number }[]
   hourlyChart?:   { hour: number; count: number }[]
+  monthlyChart?:  { date: string; count: number }[]
+  times?:         string[]
+  names?:         Record<string, string>
+  clicks?:        [string, string, string][]
   slugsByPartner: Record<string, string[]>
 }
 
@@ -162,6 +166,85 @@ function getUniqueVisitsForRange(pageViews: PageViewStats | null, range: Range):
   return pageViews.unique ?? 0   // all
 }
 
+const bgKey = (d: Date | string) => new Date(d).toLocaleString('sv-SE', { timeZone: 'Europe/Sofia' })
+
+// ─── Получени affiliate комисионни (от earnings_log) ─────────────────────────
+function AffEarnings({ range, times, format }: { range: Range; times?: string[]; format: (n: number) => string }) {
+  const [list, setList] = useState<{ amount: number; paid_date: string }[] | null>(null)
+  useEffect(() => {
+    fetch('/api/earnings?source=affiliate', { cache: 'no-store' })
+      .then(r => (r.ok ? r.json() : null)).then(d => { if (d) setList(d.entries) }).catch(() => {})
+  }, [])
+  if (!list) return null   // още зарежда или грешка — не показваме фалшива нула
+
+  const now = new Date()
+  const day = (n: number) => bgDateNDaysAgo(now, n)
+  const sum = (from: string, to: string) => list.reduce((s, e) => {
+    const d = e.paid_date.slice(0, 10)
+    return d >= from && d <= to ? s + Number(e.amount) : s
+  }, 0)
+  const total = list.reduce((s, e) => s + Number(e.amount), 0)
+  const cur  = range === 'all' ? total : sum(day(range - 1), day(0))
+  const prev = range === 'all' ? null : sum(day(range * 2 - 1), day(range))
+  // средно на клик: всичко получено / кликовете до последното плащане
+  const last = list.reduce((a, e) => (e.paid_date > a ? e.paid_date.slice(0, 10) : a), '')
+  const clicks = (times ?? []).filter(t => bgKey(t).slice(0, 10) <= last).length
+
+  return (
+    <div style={{ background:'#f0fdf4', border:'1px solid #bbf7d0', borderRadius:12, padding:'12px 16px', marginBottom:14, display:'flex', gap:24, flexWrap:'wrap', fontSize:12, color:'#374151' }}>
+      <div>💶 Получени комисионни ({getRangeLabel(range)}): <b>{format(cur)}</b>{prev !== null && <span style={{ color:'#94a3b8' }}> · преди: {format(prev)}</span>}</div>
+      <div>Общо получени: <b>{format(total)}</b></div>
+      {clicks > 0 && <div>≈ {format(total / clicks)} на клик (ориентировъчно)</div>}
+    </div>
+  )
+}
+
+// ─── Подробности под графиката: за целия период или за натиснатото стълбче ──
+function ClickDetails({ clicks, names, range, picked, onClear }: {
+  clicks: [string, string, string][]; names?: Record<string, string>; range: Range; picked: string | null; onClear: () => void
+}) {
+  const now = new Date()
+  const from = range === 'all' ? '' : bgDateNDaysAgo(now, range - 1)
+  const rows = clicks.map(([t, slug, source]) => ({ k: bgKey(t), slug, source: source || 'неизвестен' })).filter(c => {
+    if (c.k.slice(0, 10) < from) return false
+    if (!picked) return true
+    if (range === 1) return c.k.slice(11, 13) === picked.slice(0, 2)       // час
+    if (picked.length === 7) return c.k.startsWith(picked)                 // месец
+    return c.k.slice(5, 10) === picked.slice(-5)                           // ден
+  })
+  const top = (get: (c: { k: string; slug: string; source: string }) => string, n: number) => {
+    const m: Record<string, number> = {}
+    rows.forEach(c => { m[get(c)] = (m[get(c)] || 0) + 1 })
+    return Object.entries(m).sort((a, b) => b[1] - a[1]).slice(0, n)
+  }
+  const List = ({ title, data }: { title: string; data: [string, number][] }) => (
+    <div style={{ marginTop:12 }}>
+      <div style={{ fontSize:10, fontWeight:800, color:'#94a3b8', textTransform:'uppercase', marginBottom:4 }}>{title}</div>
+      {data.map(([name, n]) => (
+        <div key={name} style={{ display:'flex', justifyContent:'space-between', padding:'5px 8px', fontSize:12, borderRadius:5, marginBottom:2,
+          background:`linear-gradient(90deg,#cffafe ${Math.round(n / data[0][1] * 100)}%,#f8fafc 0)` }}>
+          <span>{name}</span><b>{n} · {Math.round(n / rows.length * 100)}%</b>
+        </div>
+      ))}
+    </div>
+  )
+  return (
+    <div style={{ borderTop:'1px solid #f3f4f6', marginTop:10, paddingTop:10 }}>
+      <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', fontSize:13 }}>
+        <b>{picked ?? getRangeLabel(range)}: {rows.length} клика</b>
+        {picked
+          ? <button onClick={onClear} style={{ border:'none', background:'#f3f4f6', borderRadius:6, padding:'3px 10px', cursor:'pointer', fontSize:11 }}>✕ целия период</button>
+          : <span style={{ fontSize:11, color:'#94a3b8' }}>натисни стълбче за подробности</span>}
+      </div>
+      {rows.length > 0 && <>
+        {picked && <List title="Продукти" data={top(c => names?.[c.slug] ?? c.slug, 30)} />}
+        <List title="Откъде е кликнато" data={top(c => c.source, 5)} />
+        <List title="Най-активни часове" data={top(c => c.k.slice(11, 13) + ':00', 3)} />
+      </>}
+    </div>
+  )
+}
+
 // ─── Shared UI ────────────────────────────────────────────────────────────────
 
 export function RangePicker({ range, onChange }: { range: Range; onChange: (r: Range) => void }) {
@@ -183,7 +266,11 @@ export function RangePicker({ range, onChange }: { range: Range; onChange: (r: R
 
 function TrendBadge({ current, prev }: { current: number; prev: number }) {
   const trend = calcTrend(current, prev)
-  if (trend === null) return null
+  if (trend === null) return (   // предишният период е 0 → процент не се смята
+    <span style={{ fontSize:11, fontWeight:700, color: current > 0 ? '#16a34a' : '#94a3b8' }}>
+      {current > 0 ? `↑ +${Math.round(current * 100) / 100}` : '= без промяна'}
+    </span>
+  )
   const up = trend >= 0
   return (
     <span style={{
@@ -194,11 +281,11 @@ function TrendBadge({ current, prev }: { current: number; prev: number }) {
   )
 }
 
-function MetricCard({ label, value, prevValue, color, icon, bg, border }: {
-  label: string; value: number | string; prevValue?: number
+function MetricCard({ label, value, rawValue, prevValue, prevText, color, icon, bg, border }: {
+  label: string; value: number | string; prevValue?: number; rawValue?: number; prevText?: string
   color: string; icon: string; bg?: string; border?: string
 }) {
-  const numVal = typeof value === 'number' ? value : null
+  const numVal = rawValue ?? (typeof value === 'number' ? value : null)
   return (
     <div style={{ background:bg||'#fff', border:`1px solid ${border||'#e5e7eb'}`,
       borderRadius:13, padding:'14px 16px', flex:'1 1 130px', minWidth:0 }}>
@@ -210,6 +297,7 @@ function MetricCard({ label, value, prevValue, color, icon, bg, border }: {
       </div>
       <div style={{ fontSize:22, fontWeight:900, color, letterSpacing:'-.02em', lineHeight:1.15 }}>{value}</div>
       <div style={{ fontSize:11, color:'#94a3b8', marginTop:3, fontWeight:500 }}>{label}</div>
+      {prevText !== undefined && <div style={{ fontSize:11, color:'#94a3b8' }}>преди: {prevText}</div>}
     </div>
   )
 }
@@ -242,20 +330,27 @@ function SectionDivider({ label, color, bg, border }: { label:string; color:stri
 // ─── Affiliate table ──────────────────────────────────────────────────────────
 
 // ✅ FIX #7: defaultSort изнесена като pure функция извън компонента — без eslint-disable
-function getDefaultSort(range: Range): 'last30'|'last7'|'today'|'total' {
-  if (range === 1)                              return 'today'
-  if (range === 7)                              return 'last7'
-  if (range === 'all')                          return 'total'
-  if (typeof range === 'number' && range >= 90) return 'total'
-  return 'last30'
+type SortKey = 'today' | 'last7' | 'last30' | 'last90' | 'total'
+// таблицата следва периода, избран горе
+function sortFor(range: Range): SortKey {
+  return range === 1 ? 'today' : range === 7 ? 'last7' : range === 30 ? 'last30' : range === 90 ? 'last90' : 'total'
 }
 
 function AffiliateDetailsTable({ details, range }: { details: AffiliateDetail; range: Range }) {
-  const [sortBy, setSortBy] = useState<'last30'|'last7'|'today'|'total'>(() => getDefaultSort(range))
-
-  useEffect(() => {
-    setSortBy(getDefaultSort(range))
-  }, [range])
+  const sortBy = sortFor(range)
+  const name = (slug: string) => details.names?.[slug] ?? slug
+  // кликове по продукт в предишния период със същата дължина, до същия час
+  const prevBySlug = useMemo(() => {
+    if (range === 'all' || !details.clicks) return null
+    const now = new Date()
+    const from = bgDateNDaysAgo(now, range * 2 - 1)
+    const to = bgDateNDaysAgo(now, range) + bgKey(now).slice(10)
+    if (!details.clicks.some(c => bgKey(c[0]).slice(0, 10) <= from)) return null   // няма пълни данни
+    const m: Record<string, number> = {}
+    for (const [t, slug] of details.clicks) { const k = bgKey(t); if (k >= from && k <= to) m[slug] = (m[slug] || 0) + 1 }
+    return m
+  }, [details.clicks, range])
+  const [showAll, setShowAll] = useState(false)
 
   const sorted = useMemo(() =>
     details.topProducts.slice().sort((a, b) => b[sortBy] - a[sortBy]),
@@ -270,15 +365,6 @@ function AffiliateDetailsTable({ details, range }: { details: AffiliateDetail; r
     </div>
   )
 
-  const SortBtn = ({ k, label }: { k: typeof sortBy; label: string }) => (
-    <button onClick={() => setSortBy(k)} style={{
-      padding:'3px 10px', borderRadius:6, border:'none', fontFamily:'inherit',
-      fontSize:11, fontWeight:700, cursor:'pointer', transition:'all .15s',
-      background: sortBy===k ? '#16a34a' : '#f3f4f6',
-      color:      sortBy===k ? '#fff'    : '#6b7280',
-    }}>{label}</button>
-  )
-
   // ✅ FIX #13: pct спрямо сумата от видимия period (sortBy), не само total
   const periodTotal = details.topPartners.reduce((sum, p) => {
     // partner count-овете от API са винаги спрямо total — използваме details.total за pct
@@ -287,28 +373,24 @@ function AffiliateDetailsTable({ details, range }: { details: AffiliateDetail; r
 
   return (
     <div>
-      <div style={{ display:'flex', gap:5, marginBottom:10, flexWrap:'wrap', alignItems:'center' }}>
-        <span style={{ fontSize:10, color:'#94a3b8', fontWeight:700 }}>СОРТИРАЙ:</span>
-        <SortBtn k="today" label="Днес" /><SortBtn k="last7" label="7д" />
-        <SortBtn k="last30" label="30д" /><SortBtn k="total" label="Общо" />
-      </div>
+      <div style={{ fontSize:11, color:'#94a3b8', marginBottom:8 }}>Подредено по избрания горе период: <b>{getRangeLabel(range)}</b></div>
 
       <div style={{ overflowX:'auto', WebkitOverflowScrolling:'touch' }}>
         <table style={{ width:'100%', borderCollapse:'collapse', fontSize:12, minWidth:340 }}>
           <thead>
             <tr style={{ borderBottom:'2px solid #f3f4f6' }}>
-              {['Продукт','Тип','Днес','7д','30д','Общо',''].map((h, i) => (
+              {['Продукт','Тип','Днес','7д','30д','90д','Общо','Промяна'].map((h, i) => (
                 <th key={i} style={{
-                  textAlign: i<=1 ? 'left' : (i===6 ? 'left' : 'right'),
+                  textAlign: i<=1 ? 'left' : (i===7 ? 'left' : 'right'),
                   padding:'6px 8px', fontSize:9, fontWeight:800, color:'#94a3b8',
                   letterSpacing:'.06em', textTransform:'uppercase',
-                  minWidth: i===6 ? 70 : i===1 ? 90 : undefined,
+                  minWidth: i===7 ? 70 : i===1 ? 90 : undefined,
                 }}>{h}</th>
               ))}
             </tr>
           </thead>
           <tbody>
-            {sorted.map((p, i) => {
+            {(showAll ? sorted : sorted.slice(0, 10)).map((p, i) => {
               const meta = getPartnerMeta(p.partner)
               return (
                 <tr key={p.slug} style={{
@@ -323,7 +405,7 @@ function AffiliateDetailsTable({ details, range }: { details: AffiliateDetail; r
                         color:      i<3 ? ['#b45309','#15803d','#1d4ed8'][i] : '#94a3b8',
                         display:'flex', alignItems:'center', justifyContent:'center', fontSize:9, fontWeight:900,
                       }}>{i+1}</span>
-                      <code style={{ fontSize:11, color:'#374151', background:'#f3f4f6', padding:'2px 6px', borderRadius:4 }}>{p.slug}</code>
+                      <code style={{ fontSize:11, color:'#374151', background:'#f3f4f6', padding:'2px 6px', borderRadius:4 }} title={p.slug}>{name(p.slug)}</code>
                     </div>
                   </td>
                   <td style={{ padding:'8px' }}>
@@ -343,8 +425,13 @@ function AffiliateDetailsTable({ details, range }: { details: AffiliateDetail; r
                   <td style={{ padding:'8px', textAlign:'right', fontWeight:p.today>0?800:400, color:p.today>0?'#16a34a':'#94a3b8' }}>{p.today>0?p.today:'—'}</td>
                   <td style={{ padding:'8px', textAlign:'right', fontWeight:600, color:'#374151' }}>{p.last7}</td>
                   <td style={{ padding:'8px', textAlign:'right', fontWeight:800, color:'#111' }}>{p.last30}</td>
+                  <td style={{ padding:'8px', textAlign:'right', fontWeight:600, color:'#374151' }}>{p.last90}</td>
                   <td style={{ padding:'8px', textAlign:'right', color:'#6b7280' }}>{p.total}</td>
                   <td style={{ padding:'8px' }}>
+                    {prevBySlug && (() => {
+                      const diff = p[sortBy] - (prevBySlug[p.slug] || 0)
+                      return <div style={{ fontSize:11, fontWeight:800, marginBottom:3, color: diff > 0 ? '#16a34a' : diff < 0 ? '#dc2626' : '#94a3b8' }}>{diff > 0 ? `▲ +${diff}` : diff < 0 ? `▼ ${diff}` : '='}</div>
+                    })()}
                     <div style={{ height:5, background:'#f3f4f6', borderRadius:99, overflow:'hidden', minWidth:60 }}>
                       <div style={{
                         height:'100%', width:`${Math.round((p[sortBy]/maxVal)*100)}%`,
@@ -359,11 +446,16 @@ function AffiliateDetailsTable({ details, range }: { details: AffiliateDetail; r
           </tbody>
         </table>
       </div>
+      {sorted.length > 10 && (
+        <button onClick={() => setShowAll(v => !v)} style={{ width:'100%', marginTop:8, padding:'8px', border:'1px solid #e5e7eb', background:'#fff', borderRadius:8, cursor:'pointer', fontSize:12, fontWeight:700, color:'#374151', fontFamily:'inherit' }}>
+          {showAll ? 'Покажи по-малко ▴' : `Виж всички (${sorted.length}) ▾`}
+        </button>
+      )}
 
       {details.topPartners.length > 0 && (
         <div style={{ marginTop:14, padding:'12px 14px', background:'#f8fafc', borderRadius:9, border:'1px solid #e5e7eb' }}>
           <div style={{ fontSize:9, fontWeight:800, color:'#94a3b8', letterSpacing:'.06em', textTransform:'uppercase', marginBottom:9 }}>
-            Разпределение по тип
+            Разпределение по тип — за цялото време
           </div>
           <div style={{ display:'flex', gap:8, flexWrap:'wrap' }}>
             {details.topPartners.map(p => {
@@ -414,7 +506,9 @@ function getAffClicks(aff: AffiliateDetail | null, analytics: AffiliateAnalytics
 // ✅ FIX #4: Ползва toBulgarianDateStr вместо .toISOString() (UTC) за филтриране на дати
 function getAffDailyChart(aff: AffiliateDetail | null, range: Range): { date: string; count: number }[] {
   if (!aff?.dailyChart?.length) return []
-  if (range === 'all' || range === 90) return aff.dailyChart
+  if (range === 'all') return aff.monthlyChart ?? aff.dailyChart
+  if (range === 365) return (aff.monthlyChart ?? aff.dailyChart).slice(-12)
+  if (range === 90) return aff.dailyChart
 
   const now  = new Date()
   const days = range as number
@@ -446,11 +540,12 @@ function getAffBar(
   }
 
   const pd = affDetails.productDetails
-  let getValue: (v: { total: number; last30: number; last7: number; today: number }) => number
+  let getValue: (v: { total: number; last90: number; last30: number; last7: number; today: number }) => number
 
   if (range === 1)        getValue = v => v.today
   else if (range === 7)   getValue = v => v.last7
   else if (range === 30)  getValue = v => v.last30
+  else if (range === 90)  getValue = v => v.last90
   else                    getValue = v => v.total
 
   return Object.entries(pd)
@@ -468,6 +563,8 @@ export function AnalyticsTab({ analytics, pageViews, orders }: Props) {
   const [affLoading, setAffLoading]   = useState(true)
   // ✅ FIX #6: Error state за affiliate fetch
   const [affFetchError, setAffFetchError] = useState(false)
+  const [picked, setPicked] = useState<string | null>(null)   // натиснато стълбче
+  useEffect(() => { setPicked(null) }, [range])
 
   // ✅ FIX #6: useCallback за по-чист effect
   const loadAffDetails = useCallback(() => {
@@ -486,15 +583,27 @@ export function AnalyticsTab({ analytics, pageViews, orders }: Props) {
   useEffect(() => { loadAffDetails() }, [loadAffDetails])
 
   const filteredOrders = useMemo(() => filterByRange(orders, range),    [orders, range])
-  const prevOrders     = useMemo(() => filterPrevPeriod(orders, range), [orders, range])
+  // Предишният период със същата дължина, до същия час (БГ). За „Всичко“ няма с какво да се сравни.
+  const prevWin = useMemo(() => {
+    if (range === 'all') return null
+    const now = new Date()
+    const time = bgKey(now).slice(10)
+    return { from: bgDateNDaysAgo(now, range * 2 - 1), to: bgDateNDaysAgo(now, range) + time }
+  }, [range, orders, affDetails])
+  const inPrev = (t: string) => { const k = bgKey(t); return !!prevWin && k >= prevWin.from && k <= prevWin.to }
+  // сравняваме само ако имаме записи от началото на предишния период
+  const covers = (times: string[]) => !!prevWin && times.some(t => bgKey(t).slice(0, 10) <= prevWin.from)
+  const prevOrders  = useMemo(() => orders.filter(o => inPrev(o.created_at)), [orders, prevWin])
+  const hasPrevOrd  = useMemo(() => covers(orders.map(o => o.created_at)), [orders, prevWin])
+  const prevClicks  = useMemo(() => covers(affDetails?.times ?? []) ? affDetails!.times!.filter(inPrev).length : undefined, [affDetails, prevWin])
 
   const metrics = useMemo(() => {
     const active     = filteredOrders.filter(o => o.status !== 'cancelled')
     const prevActive = prevOrders.filter(o => o.status !== 'cancelled')
     const rev     = active.reduce((s, o) => s + Number(o.total), 0)
     const prevRev = prevActive.reduce((s, o) => s + Number(o.total), 0)
-    const cnt     = filteredOrders.length
-    const prevCnt = prevOrders.length
+    const cnt     = active.length        // без отказаните
+    const prevCnt = prevActive.length
     // ✅ ФИКС: приходът не включва отказаните, затова и делителят не ги включва
     // (преди rev се делеше на ВСИЧКИ поръчки → средната стойност излизаше занижена).
     const avg     = active.length     ? rev / active.length         : 0
@@ -509,6 +618,20 @@ export function AnalyticsTab({ analytics, pageViews, orders }: Props) {
       : buildRevenueChart(filteredOrders, range),
     [filteredOrders, range]
   )
+
+  const revenueCompare = useMemo(() => {
+    if (!hasPrevOrd || range === 'all' || range === 365) return revenueChart
+    const now = new Date()
+    return revenueChart.map((point, i) => {
+      const day = range === 1 ? '' : bgDateNDaysAgo(now, range * 2 - 1 - i)
+      const prev = prevOrders
+        .filter(o => o.status !== 'cancelled' && (range === 1
+          ? toBulgarianHour(new Date(o.created_at)) === i
+          : toBulgarianDateStr(new Date(o.created_at)) === day))
+        .reduce((sum, o) => sum + Number(o.total), 0)
+      return { ...point, prev }
+    })
+  }, [revenueChart, prevOrders, hasPrevOrd, range])
 
   const pageViewsChart = useMemo(() => {
     if (range === 1) {
@@ -568,40 +691,36 @@ export function AnalyticsTab({ analytics, pageViews, orders }: Props) {
     const upsell     = withTypes.filter(x => x.types.includes('cart_upsell')).map(x => x.o)
     const crossSell  = withTypes.filter(x => x.types.includes('cross_sell')).map(x => x.o)
     const withOffer  = withTypes.filter(x => x.types.length > 0).map(x => x.o)
-    const offerRev   = withOffer.reduce((s, o) => s + Number(o.total), 0)
+    // само артикулите от оферти, не цялата поръчка
+    const itemsRev = (tag: RegExp) => active.reduce((sum, o) => sum + (o.order_items || [])
+      .filter((i: OrderItem) => tag.test(i.product_name || ''))
+      .reduce((s: number, i: OrderItem) => s + Number(i.total_price), 0), 0)
+    const offerRev   = itemsRev(/^\[(UPSELL|CROSS|POST-PURCHASE)\]/)
+    const offerOrdersRev = withOffer.reduce((s, o) => s + Number(o.total), 0)
     const totalRev   = active.reduce((s, o) => s + Number(o.total), 0)
     const offerRate  = active.length ? Math.round(withOffer.length / active.length * 100) : 0
     // ✅ FIX #8: clamp до 100% за да не се чупят progress bars при edge cases
     const revShare   = totalRev ? Math.min(100, Math.round(offerRev / totalRev * 100)) : 0
 
-    // ✅ FIX #10: Включва и items с offer_type='post_purchase' (не само по product_name)
-    const ppExtraRev = postPurch.reduce((sum, o) => {
-      const ppItems = (o.order_items || [] as OrderItem[]).filter((i: OrderItem) =>
-        (i.product_name || '').toLowerCase().includes('post-purchase') ||
-        (i.product_name || '').toLowerCase().includes('post purchase') ||
-        o.offer_type === 'post_purchase'
-      )
-      // Ако целият order е post_purchase, добавяме разликата над базовата поръчка
-      // (ако item-ите не са конкретизирани, взимаме сумата им)
-      return sum + ppItems.reduce((s: number, i: OrderItem) => s + Number(i.total_price), 0)
-    }, 0)
+    const ppExtraRev = itemsRev(/^\[POST-PURCHASE\]/)
 
-    const days = range === 'all' ? 90 : Math.min(range as number, 90)
-    const now  = new Date()
+    // до 90 дни — по дни; 1г и Всичко — по месеци
+    const monthly = range === 'all' || range === 365
+    const len = monthly ? 7 : 10
+    const oldest = active.reduce((a, o) => { const d = toBulgarianDateStr(new Date(o.created_at)); return d < a ? d : a }, toBulgarianDateStr(new Date()))
+    const from = range === 'all' ? oldest : bgDateNDaysAgo(new Date(), (range as number) - 1)
     const dailyMap: Record<string, {offer:number; normal:number}> = {}
-    for (let i = days - 1; i >= 0; i--) {
-      const d2 = new Date(now); d2.setDate(d2.getDate() - i)
-      const d = toBulgarianDateStr(d2)
-      dailyMap[d] = { offer: 0, normal: 0 }
+    for (let t = new Date(from + 'T12:00:00Z'); toBulgarianDateStr(t) <= toBulgarianDateStr(new Date()); t.setUTCDate(t.getUTCDate() + 1)) {
+      dailyMap[toBulgarianDateStr(t).slice(0, len)] = { offer: 0, normal: 0 }
     }
     active.forEach(o => {
-      const d = toBulgarianDateStr(new Date(o.created_at))
+      const d = toBulgarianDateStr(new Date(o.created_at)).slice(0, len)
       if (!dailyMap[d]) return
       if (getOfferTypes(o).length > 0) dailyMap[d].offer++
       else dailyMap[d].normal++
     })
 
-    const dailyChart = Object.entries(dailyMap).map(([date, v]) => ({ date: date.slice(5), ...v }))
+    const dailyChart = Object.entries(dailyMap).map(([date, v]) => ({ date: monthly ? date : date.slice(5), ...v }))
     const typePie = [
       { name:'⚡ Post-purchase', value: postPurch.length,  color:'#dc2626' },
       { name:'⬆️ Ъпсел',        value: upsell.length,     color:'#7c3aed' },
@@ -610,7 +729,7 @@ export function AnalyticsTab({ analytics, pageViews, orders }: Props) {
 
     return {
       withOffer, postPurch, upsell, crossSell,
-      offerRev, totalRev, offerRate, revShare,
+      offerRev, offerOrdersRev, totalRev, offerRate, revShare,
       ppExtraRev,
       dailyChart, typePie,
       noOfferCount: active.length - withOffer.length,
@@ -696,11 +815,16 @@ export function AnalyticsTab({ analytics, pageViews, orders }: Props) {
       </div>
 
       {/* ── KPI Metrics ── */}
+      {range !== 'all' && (
+        <div style={{ fontSize:11, color:'#94a3b8', marginBottom:6 }}>
+          Сравнено с {range === 1 ? 'вчера' : range === 365 ? 'предишната година' : `предишните ${range} дни`} до същия час
+        </div>
+      )}
       <div className="metric-row">
-        <MetricCard label={`Приход (${rl})`}      value={formatPrice(metrics.rev)} prevValue={metrics.prevRev} color="#16a34a" icon="💶" bg="#f0fdf4" border="#bbf7d0" />
-        <MetricCard label={`Поръчки (${rl})`}     value={metrics.cnt}              prevValue={metrics.prevCnt} color="#f59e0b" icon="📦" bg="#fffbeb" border="#fde68a" />
-        <MetricCard label="Средна поръчка"          value={formatPrice(metrics.avg)} prevValue={metrics.prevAvg} color="#8b5cf6" icon="📊" bg="#faf5ff" border="#e9d5ff" />
-        <MetricCard label={`Aff. кликове (${rl})`} value={affClicks}                color="#06b6d4"              icon="🔗" bg="#ecfeff" border="#a5f3fc" />
+        <MetricCard label={`Приход (${rl})`}      value={formatPrice(metrics.rev)} rawValue={metrics.rev} prevValue={hasPrevOrd ? metrics.prevRev : undefined} prevText={hasPrevOrd ? formatPrice(metrics.prevRev) : undefined} color="#16a34a" icon="💶" bg="#f0fdf4" border="#bbf7d0" />
+        <MetricCard label={`Поръчки (${rl})`}     value={metrics.cnt}              prevValue={hasPrevOrd ? metrics.prevCnt : undefined} prevText={hasPrevOrd ? String(metrics.prevCnt) : undefined} color="#f59e0b" icon="📦" bg="#fffbeb" border="#fde68a" />
+        <MetricCard label="Средна поръчка"          value={formatPrice(metrics.avg)} rawValue={metrics.avg} prevValue={hasPrevOrd ? metrics.prevAvg : undefined} prevText={hasPrevOrd ? formatPrice(metrics.prevAvg) : undefined} color="#8b5cf6" icon="📊" bg="#faf5ff" border="#e9d5ff" />
+        <MetricCard label={`Aff. кликове (${rl})`} value={affClicks} prevValue={prevClicks} prevText={prevClicks === undefined ? undefined : String(prevClicks)} color="#06b6d4"              icon="🔗" bg="#ecfeff" border="#a5f3fc" />
       </div>
 
       {/* ── Conversion Funnel ── */}
@@ -731,12 +855,12 @@ export function AnalyticsTab({ analytics, pageViews, orders }: Props) {
       <div className="g2" style={{ marginBottom:14 }}>
         {(() => {
           // ✅ FIX #3: Директен достъп до .revenue — TypeScript знае типа
-          const revMax  = Math.max(...revenueChart.map(d => d.revenue ?? 0), 1)
+          const revMax  = Math.max(...revenueCompare.map(d => Math.max(d.revenue ?? 0, (d as { prev?: number }).prev ?? 0)), 1)
           const revYMax = Math.ceil(revMax * 1.2)
           return (
             <Card title={`💶 Приход — ${rl}`} subtitle={range === 1 ? 'по часове' : undefined}>
               <ResponsiveContainer width="100%" height={180}>
-                <AreaChart data={revenueChart}>
+                <AreaChart data={revenueCompare}>
                   <defs>
                     <linearGradient id="rg-an" x1="0" y1="0" x2="0" y2="1">
                       <stop offset="5%"  stopColor="#16a34a" stopOpacity={0.15} />
@@ -746,8 +870,9 @@ export function AnalyticsTab({ analytics, pageViews, orders }: Props) {
                   <CartesianGrid strokeDasharray="3 3" stroke="#f3f4f6" />
                   <XAxis dataKey="date" tick={{ fontSize:10, fill:'#94a3b8' }} tickLine={false} axisLine={false} interval={range === 1 ? 1 : getXAxisInterval(range)} />
                   <YAxis tick={{ fontSize:10, fill:'#94a3b8' }} tickLine={false} axisLine={false} tickFormatter={v => `${v}${currencySymbol}`} width={48} domain={[0, revYMax]} />
-                  <Tooltip formatter={(v: number) => [formatPrice(v), 'Приход']} contentStyle={{ border:'1px solid #e5e7eb', borderRadius:8, fontSize:12 }} />
+                  <Tooltip formatter={(v: number, name: string) => [formatPrice(v), name === 'prev' ? 'Предишен период' : 'Приход']} contentStyle={{ border:'1px solid #e5e7eb', borderRadius:8, fontSize:12 }} />
                   <Area type="monotone" dataKey="revenue" stroke="#16a34a" strokeWidth={2.5} fill="url(#rg-an)" />
+                  <Area type="monotone" dataKey="prev" stroke="#94a3b8" strokeWidth={1.5} strokeDasharray="5 4" fill="none" />
                 </AreaChart>
               </ResponsiveContainer>
             </Card>
@@ -947,6 +1072,8 @@ export function AnalyticsTab({ analytics, pageViews, orders }: Props) {
         </div>
       )}
 
+      <AffEarnings range={range} times={affDetails?.times} format={formatPrice} />
+
       {/* ── 5 Affiliate карти ── */}
       <div className="g5" style={{ marginBottom:14 }}>
         {([
@@ -970,7 +1097,7 @@ export function AnalyticsTab({ analytics, pageViews, orders }: Props) {
       </div>
 
       {/* ── Affiliate таблица + chart ── */}
-      <div className="g2" style={{ marginBottom:14 }}>
+      <div className="g2" style={{ marginBottom:14, alignItems:'start' }}>
         <Card title="🔗 Кликове по продукт">
           {affLoading ? (
             <div style={{ padding:'24px 0', textAlign:'center', color:'#94a3b8', fontSize:13 }}>⏳ Зарежда...</div>
@@ -994,9 +1121,10 @@ export function AnalyticsTab({ analytics, pageViews, orders }: Props) {
                   <XAxis dataKey="date" tick={{ fontSize:10, fill:'#94a3b8' }} tickLine={false} axisLine={false} interval={range === 1 ? 1 : getXAxisInterval(range)} />
                   <YAxis tick={{ fontSize:10, fill:'#94a3b8' }} tickLine={false} axisLine={false} width={Math.max(30, String(affYMax).length * 8)} allowDecimals={false} domain={[0, affYMax]} />
                   <Tooltip contentStyle={{ border:'1px solid #e5e7eb', borderRadius:8, fontSize:12 }} formatter={(v:number) => [v.toLocaleString(), 'Кликове']} />
-                  <Bar dataKey="count" fill="#06b6d4" radius={[4,4,0,0]} maxBarSize={range === 1 ? 28 : 20} />
+                  <Bar dataKey="count" fill="#06b6d4" radius={[4,4,0,0]} maxBarSize={range === 1 ? 28 : 20} cursor="pointer" onClick={(d: { date: string }) => setPicked(d.date)} />
                 </BarChart>
               </ResponsiveContainer>
+              {affDetails?.clicks && <ClickDetails clicks={affDetails.clicks} names={affDetails.names} range={range} picked={picked} onClear={() => setPicked(null)} />}
             </Card>
           )
         })() : !affLoading ? (
@@ -1106,21 +1234,21 @@ export function AnalyticsTab({ analytics, pageViews, orders }: Props) {
                   </div>
                 </div>
                 <div style={{ display:'flex', justifyContent:'space-between', marginTop:7, fontSize:12 }}>
-                  <span style={{ color:'#7c3aed', fontWeight:700 }}>● С оферта: {formatPrice(offerStats.offerRev)}</span>
-                  <span style={{ color:'#6b7280' }}>● Без: {formatPrice(offerStats.noOfferRev)}</span>
+                  <span style={{ color:'#7c3aed', fontWeight:700 }}>● От офертите: {formatPrice(offerStats.offerRev)}</span>
+                  <span style={{ color:'#6b7280' }}>● Останал приход: {formatPrice(offerStats.noOfferRev)}</span>
                 </div>
               </div>
               <div style={{ display:'flex', gap:24, flexShrink:0 }}>
                 <div style={{ textAlign:'center' }}>
                   <div style={{ fontSize:20, fontWeight:900, color:'#7c3aed' }}>
-                    {formatPrice(offerStats.withOffer.length ? offerStats.offerRev / offerStats.withOffer.length : 0)}
+                    {formatPrice(offerStats.withOffer.length ? offerStats.offerOrdersRev / offerStats.withOffer.length : 0)}
                   </div>
                   <div style={{ fontSize:11, color:'#94a3b8', marginTop:2 }}>Ср. AOV с оферта</div>
                 </div>
                 <div style={{ width:1, background:'#e5e7eb' }} />
                 <div style={{ textAlign:'center' }}>
                   <div style={{ fontSize:20, fontWeight:900, color:'#16a34a' }}>
-                    {formatPrice(offerStats.noOfferCount > 0 ? offerStats.noOfferRev / offerStats.noOfferCount : 0)}
+                    {formatPrice(offerStats.noOfferCount > 0 ? (offerStats.totalRev - offerStats.offerOrdersRev) / offerStats.noOfferCount : 0)}
                   </div>
                   <div style={{ fontSize:11, color:'#94a3b8', marginTop:2 }}>Ср. AOV без оферта</div>
                 </div>

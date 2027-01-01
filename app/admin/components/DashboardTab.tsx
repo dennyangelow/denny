@@ -32,7 +32,7 @@ import { RangePicker } from './AnalyticsTab'
 import { computeCustomerStats } from './customerStats'
 import {
   type Range, getRangeLabel, calcTrend,
-  filterByRange, filterPrevPeriod, buildRevenueChart, getXAxisInterval,
+  filterByRange, buildRevenueChart, getXAxisInterval,
   toBulgarianDateStr, bgDateNDaysAgo, toBulgarianHour, getCurrentBulgarianHour,
 } from './rangeUtils'
 
@@ -73,7 +73,11 @@ function SkeletonCard() {
 
 function TrendBadge({ current, prev }: { current: number; prev: number }) {
   const trend = calcTrend(current, prev)
-  if (trend === null) return null
+  if (trend === null) return (   // предишният период е 0 → процент не се смята
+    <span style={{ fontSize:11, fontWeight:700, color: current > 0 ? '#16a34a' : '#94a3b8' }}>
+      {current > 0 ? `↑ +${Math.round(current * 100) / 100}` : '= без промяна'}
+    </span>
+  )
   const up = trend >= 0
   return (
     <span className={`trend-badge ${up?'up':'down'}`}>
@@ -89,6 +93,8 @@ const STATUS_PIE_COLOR: Record<string, string> = {
   new:'#f59e0b', confirmed:'#3b82f6', shipped:'#8b5cf6',
   delivered:'#16a34a', cancelled:'#ef4444',
 }
+
+const bgKey = (d: Date | string) => new Date(d).toLocaleString('sv-SE', { timeZone: 'Europe/Sofia' })
 
 // Quick top-bar stat pill
 function QuickStat({ icon, label, value, color }: { icon:string; label:string; value:string|number; color:string }) {
@@ -248,7 +254,22 @@ export function DashboardTab({
 
   const recentOrders   = useMemo(() => orders.slice(0, 8),               [orders])
   const filteredOrders = useMemo(() => filterByRange(orders, range),      [orders, range])
-  const prevOrders     = useMemo(() => filterPrevPeriod(orders, range),   [orders, range])
+  // Предишният период със същата дължина, до същия час (БГ) — както в Аналитика
+  const prevWin = useMemo(() => {
+    if (range === 'all') return null
+    const now = new Date()
+    return { from: bgDateNDaysAgo(now, range * 2 - 1), to: bgDateNDaysAgo(now, range) + bgKey(now).slice(10) }
+  }, [range, orders, analytics, leads])
+  const inPrev = (t?: string) => { if (!t || !prevWin) return false; const k = bgKey(t); return k >= prevWin.from && k <= prevWin.to }
+  // сравняваме само ако имаме записи от началото на предишния период
+  const covers = (times: (string|undefined)[]) => !!prevWin && times.some(t => !!t && bgKey(t).slice(0,10) <= prevWin.from)
+  const prevOrders = useMemo(() => orders.filter(o => inPrev(o.created_at)), [orders, prevWin])
+  const hasPrevOrd = useMemo(() => covers(orders.map(o => o.created_at)), [orders, prevWin])
+  const prevLeads  = useMemo(() => covers((leads ?? []).map(l => l.created_at)) ? leads!.filter(l => inPrev(l.created_at)).length : null, [leads, prevWin])
+  const prevClicks = useMemo(() => {
+    const times = (analytics as (AffiliateAnalytics & { times?: string[] }) | null)?.times ?? []
+    return covers(times) ? times.filter(inPrev).length : null
+  }, [analytics, prevWin])
 
   const rangeMetrics = useMemo(() => {
     const active     = filteredOrders.filter(o => o.status!=='cancelled')
@@ -256,8 +277,8 @@ export function DashboardTab({
     return {
       rev:     active.reduce((s,o)    => s+Number(o.total), 0),
       prevRev: prevActive.reduce((s,o) => s+Number(o.total), 0),
-      cnt:     filteredOrders.length,
-      prevCnt: prevOrders.length,
+      cnt:     active.length,        // без отказаните
+      prevCnt: prevActive.length,
     }
   }, [filteredOrders, prevOrders])
 
@@ -309,13 +330,15 @@ export function DashboardTab({
     {
       id:'revenue', label:`Приход (${rl})`, value:formatPrice(rangeMetrics.rev),
       icon:'💶', color:'#16a34a', bg:'#f0fdf4', border:'#bbf7d0',
-      spark:sparklines.revenue, trend:{ current:rangeMetrics.rev, prev:rangeMetrics.prevRev },
+      spark:sparklines.revenue, trend: hasPrevOrd ? { current:rangeMetrics.rev, prev:rangeMetrics.prevRev } : null,
+      prevText: hasPrevOrd ? formatPrice(rangeMetrics.prevRev) : undefined,
       tab:'analytics', sub:`Днес: ${formatPrice(stats.todayRevenue)} · Тази сед.: ${formatPrice(stats.weekRevenue)}`,
     },
     {
       id:'orders', label:`Поръчки (${rl})`, value:rangeMetrics.cnt,
       icon:'📦', color:'#f59e0b', bg:'#fffbeb', border:'#fde68a',
-      spark:sparklines.orders, trend:{ current:rangeMetrics.cnt, prev:rangeMetrics.prevCnt },
+      spark:sparklines.orders, trend: hasPrevOrd ? { current:rangeMetrics.cnt, prev:rangeMetrics.prevCnt } : null,
+      prevText: hasPrevOrd ? String(rangeMetrics.prevCnt) : undefined,
       tab:'orders', sub:`Нови: ${stats.newOrders} · Чакат плащане: ${stats.pendingPayments}`,
     },
     {
@@ -327,13 +350,15 @@ export function DashboardTab({
     {
       id:'leads', label:range==='all'?'Email абонати':`Нови абонати (${rl})`, value:range==='all'?stats.leads:newLeadsCount,
       icon:'✉️', color:'#06b6d4', bg:'#ecfeff', border:'#a5f3fc',
-      spark:sparklines.orders, trend:null as null,
+      spark:sparklines.orders, trend: prevLeads === null ? null : { current:newLeadsCount, prev:prevLeads },
+      prevText: prevLeads === null ? undefined : String(prevLeads),
       tab:'leads', sub:`Общо записани: ${stats.leads}`,
     },
     {
       id:'affiliate', label:`Affiliate (${rl})`, value:affResult.value.toLocaleString()+(affResult.approx?' ~':''),
       icon:'🔗', color:'#10b981', bg:'#ecfdf5', border:'#a7f3d0',
-      spark:sparklines.orders, trend:null as null,
+      spark:sparklines.orders, trend: prevClicks === null ? null : { current:affResult.value, prev:prevClicks },
+      prevText: prevClicks === null ? undefined : String(prevClicks),
       tab:'analytics', sub:affResult.approx ? '≈ приблизително' : `Всичко: ${(analytics?.total??0).toLocaleString()}`,
     },
     {
@@ -458,6 +483,9 @@ export function DashboardTab({
               </div>
               <div style={{ fontSize:22, fontWeight:900, color:c.color, letterSpacing:'-.02em', lineHeight:1.2 }}>{c.value}</div>
               <div style={{ fontSize:11, color:'#6b7280', fontWeight:500, marginBottom:6 }}>{c.label}</div>
+              {'prevText' in c && c.prevText !== undefined && (
+                <div style={{ fontSize:11, color:'#94a3b8', marginBottom:4 }}>преди: {c.prevText}</div>
+              )}
               <div style={{ margin:'0 -4px' }}><Sparkline data={c.spark} color={c.color} /></div>
               {c.sub && (
                 <div style={{ fontSize:11, color:'#94a3b8', marginTop:6, paddingTop:6, borderTop:`1px solid ${c.border}` }}>{c.sub}</div>
