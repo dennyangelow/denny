@@ -39,21 +39,18 @@ const LOCAL_IPS = new Set(['::1', '127.0.0.1', '::ffff:127.0.0.1'])
 
 // ── БГ timezone helpers ───────────────────────────────────────────────────────
 
+// форматерите се създават веднъж — GET обхожда всички кликове
+const dateFmt = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Sofia' })
+const hourFmt = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Sofia', hour: '2-digit', hour12: false })
+
 /** "yyyy-mm-dd" в Europe/Sofia timezone */
 function toBulgarianDate(d: Date): string {
-  return d.toLocaleDateString('en-CA', { timeZone: 'Europe/Sofia' })
+  return dateFmt.format(d)
 }
 
 /** Час (0-23) в Europe/Sofia timezone */
 function toBulgarianHour(d: Date): number {
-  return parseInt(
-    d.toLocaleTimeString('en-GB', {
-      timeZone: 'Europe/Sofia',
-      hour: '2-digit',
-      hour12: false,
-    }).slice(0, 2),
-    10
-  )
+  return parseInt(hourFmt.format(d).slice(0, 2), 10)
 }
 
 /** ISO string на началото на БГ деня в UTC (пробва UTC+3 лято и UTC+2 зима). */
@@ -186,197 +183,221 @@ export async function POST(req: NextRequest) {
   }
 }
 
-// Чете ВСИЧКИ детайлни редове за периода, по страници от 1000.
-async function fetchDetailRows(sinceUtc: string) {
-  const rows: { partner: string | null; product_slug: string; source: string | null; created_at: string }[] = []
-  for (let from = 0; from < 200000; from += PAGE) {
-    const { data, error } = await supabaseAdmin
-      .from('affiliate_clicks')
-      .select('partner, product_slug, source, created_at')
-      .gte('created_at', sinceUtc)
-      .eq('is_internal', false)
-      .not('product_slug', 'is', null)
-      .neq('product_slug', '')
-      .neq('product_slug', '-')
-      .order('created_at', { ascending: false })
-      .range(from, from + PAGE - 1)
-    if (error) return { data: null, error }
-    rows.push(...((data || []) as typeof rows))
-    if (!data || data.length < PAGE) break
+// Чете ВСИЧКИ детайлни редове. Supabase връща най-много 1000 на заявка → страниците се
+// теглят по 6 едновременно (преди една след друга: при ~9000 клика 9 чакания подред).
+type ClickRow = { partner: string | null; product_slug: string; source: string | null; created_at: string }
+const PARALLEL = 6
+
+async function fetchDetailRows(untilUtc: string) {
+  const page = (n: number) => supabaseAdmin
+    .from('affiliate_clicks')
+    .select('partner, product_slug, source, created_at')
+    .lte('created_at', untilUtc)                 // нов клик по време на четенето не размества страниците
+    .eq('is_internal', false)
+    .not('product_slug', 'is', null)
+    .neq('product_slug', '')
+    .neq('product_slug', '-')
+    .order('created_at', { ascending: false })
+    .range(n * PAGE, n * PAGE + PAGE - 1)
+
+  const rows: ClickRow[] = []
+  for (let first = 0; first < 200; first += PARALLEL) {
+    const batch = await Promise.all(Array.from({ length: PARALLEL }, (_, i) => page(first + i)))
+    for (const { data, error } of batch) {
+      if (error) return { data: null, error }
+      rows.push(...((data || []) as ClickRow[]))
+      if (!data || data.length < PAGE) return { data: rows, error: null }
+    }
   }
   return { data: rows, error: null }
 }
 
 // ─── GET — детайлна статистика (admin) ───────────────────────────────────────
+export const dynamic = 'force-dynamic'
+
+// Резултатът се пази 60 сек в паметта на инстанцията; едновременните заявки делят едно изчисление.
+const MEM_TTL_MS = 60_000
+let memCache: { at: number; data: object } | null = null
+let computing: Promise<object> | null = null
+
 export async function GET() {
+  const headers = { 'Cache-Control': 'no-store' }
+  if (memCache && Date.now() - memCache.at < MEM_TTL_MS) return NextResponse.json(memCache.data, { headers })
   try {
-    const now = new Date()
-
-    const todayStr = toBulgarianDate(now)
-    const bgDate7  = bgDateNDaysAgo(now, 6)
-    const bgDate30 = bgDateNDaysAgo(now, 29)
-    const bgDate90 = bgDateNDaysAgo(now, 89)
-
-    const todayStartUtc = bulgarianDayStartUtc(todayStr)
-    const since7Utc     = bulgarianDayStartUtc(bgDate7)
-    const since30Utc    = bulgarianDayStartUtc(bgDate30)
-    const since90Utc    = bulgarianDayStartUtc(bgDate90)
-
-    const countSince = (sinceUtc?: string) => {
-      let q = supabaseAdmin
-        .from('affiliate_clicks')
-        .select('*', { count: 'exact', head: true })
-        .eq('is_internal', false)
-        .not('product_slug', 'is', null)
-        .neq('product_slug', '')
-        .neq('product_slug', '-')
-      if (sinceUtc) q = q.gte('created_at', sinceUtc)
-      return q
-    }
-
-    const [totalRes, last30Res, last7Res, todayRes, last90Res, detailRes] = await Promise.all([
-      countSince(),
-      countSince(since30Utc),
-      countSince(since7Utc),
-      countSince(todayStartUtc),
-      countSince(since90Utc),
-      fetchDetailRows('1970-01-01T00:00:00Z'),   // всички редове, за да е вярно „Общо“
-    ])
-
-    if (totalRes.error)  throw totalRes.error
-    if (detailRes.error) throw detailRes.error
-
-    const total      = totalRes.count   ?? 0
-    const total30    = last30Res.count  ?? 0
-    const total7     = last7Res.count   ?? 0
-    const totalToday = todayRes.count   ?? 0
-    const total90    = last90Res.count  ?? 0
-
-    const byPartner:      Record<string, number> = {}
-    const byProduct:      Record<string, number> = {}
-    const bySource:       Record<string, number> = {}
-    const productDetails: Record<string, { total: number; last90: number; last30: number; last7: number; today: number }> = {}
-    const byDay:          Record<string, number> = {}
-    const byHour:         Record<number, number> = {}
-    const slugsByPartner: Record<string, Set<string>> = {}
-
-    const slugPartner: Record<string, Record<string, number>> = {}
-    // категориите се разпознават по таблицата category_links; имената — от нея и от affiliate_products
-    const [cats, prods] = await Promise.all([
-      supabaseAdmin.from('category_links').select('slug, label'),
-      supabaseAdmin.from('affiliate_products').select('slug, name'),
-    ])
-    if (cats.error)  console.warn('[affiliate-click GET] category_links:', cats.error.message)
-    if (prods.error) console.warn('[affiliate-click GET] affiliate_products:', prods.error.message)
-    const names: Record<string, string> = {}
-    for (const p of prods.data || []) if (p.slug) names[p.slug] = p.name
-    const categorySlugs = new Set<string>()
-    for (const c of cats.data || []) if (c.slug) { categorySlugs.add(c.slug); names[c.slug] = c.label }
-    for (let h = 0; h < 24; h++) byHour[h] = 0
-
-    for (const click of detailRes.data || []) {
-      const rawSlug = click.product_slug
-      if (!rawSlug || rawSlug.trim() === '' || rawSlug === '-' || rawSlug === '(без slug)') continue
-
-      const clickDate = new Date(click.created_at)
-      const bgDay     = toBulgarianDate(clickDate)
-      const product   = rawSlug.trim()
-      const partner   = categorySlugs.has(product) ? 'category' : click.partner?.trim() || '(unknown)'
-      const source    = click.source?.trim() || '(direct)'
-
-      byPartner[partner] = (byPartner[partner] || 0) + 1
-      byProduct[product] = (byProduct[product] || 0) + 1
-      bySource[source]   = (bySource[source]   || 0) + 1
-
-      if (!slugsByPartner[partner]) slugsByPartner[partner] = new Set()
-      slugsByPartner[partner].add(product)
-      if (!slugPartner[product]) slugPartner[product] = {}
-      slugPartner[product][partner] = (slugPartner[product][partner] || 0) + 1
-
-      if (!productDetails[product]) {
-        productDetails[product] = { total: 0, last90: 0, last30: 0, last7: 0, today: 0 }
-      }
-      productDetails[product].total++
-
-      if (bgDay >= bgDate90) productDetails[product].last90++
-
-      if (bgDay >= bgDate30) productDetails[product].last30++
-      if (bgDay >= bgDate7)  productDetails[product].last7++
-
-      byDay[bgDay] = (byDay[bgDay] || 0) + 1
-
-      if (bgDay === todayStr) {
-        productDetails[product].today++
-        const hour = toBulgarianHour(clickDate)
-        byHour[hour] = (byHour[hour] || 0) + 1
-      }
-    }
-
-    const topProducts = Object.entries(productDetails)
-      .sort(([, a], [, b]) => b.last30 - a.last30)
-      .map(([slug, stats]) => {
-        // типът е партньорът с НАЙ-МНОГО кликове за този продукт
-        const partner = Object.entries(slugPartner[slug] || {}).sort((a, b) => b[1] - a[1])[0]?.[0] || null
-        return { slug, partner, ...stats }
-      })
-
-    const topPartners = Object.entries(byPartner)
-      .sort(([, a], [, b]) => b - a)
-      .slice(0, 10)
-      .map(([name, count]) => ({ name, count }))
-
-    const topSources = Object.entries(bySource)
-      .sort(([, a], [, b]) => b - a)
-      .map(([name, count]) => ({ name, count }))
-
-    const slugsByPartnerArr: Record<string, string[]> = {}
-    Object.entries(slugsByPartner).forEach(([p, s]) => {
-      slugsByPartnerArr[p] = Array.from(s)
-    })
-
-    const dailyChart = Array.from({ length: 90 }, (_, i) => {
-      const d     = new Date(now.getTime() - (89 - i) * 86400000)
-      const bgDay = toBulgarianDate(d)
-      return { date: bgDay.slice(5), count: byDay[bgDay] || 0 }
-    })
-
-    const currentBgHour = toBulgarianHour(now)
-    const hourlyChart = Array.from({ length: currentBgHour + 1 }, (_, h) => ({
-      hour:  h,
-      count: byHour[h] || 0,
-    }))
-
-    const byMonth: Record<string, number> = {}
-    for (const [day, n] of Object.entries(byDay)) byMonth[day.slice(0, 7)] = (byMonth[day.slice(0, 7)] || 0) + n
-    const monthlyChart = Object.entries(byMonth).sort().map(([date, count]) => ({ date, count }))
-
-    return NextResponse.json({
-      total,
-      monthlyChart,
-      names,
-      times: (detailRes.data || []).map(r => r.created_at),
-      clicks: (detailRes.data || []).map(r => [r.created_at, r.product_slug, r.source || '']),
-      last30days:  total30,
-      last7days:   total7,
-      today:       totalToday,
-      last90days:  total90,
-      byProduct,
-      byPartner,
-      bySource,
-      productDetails,
-      topProducts,
-      topPartners,
-      topSources,
-      dailyChart,
-      hourlyChart,
-      slugsByPartner: slugsByPartnerArr,
-    }, { headers: { 'Cache-Control': 'no-store' } })
-
+    if (!computing) computing = computeStats().finally(() => { computing = null })
+    const data = await computing
+    memCache = { at: Date.now(), data }
+    return NextResponse.json(data, { headers })
   } catch (err: any) {
     console.error('[affiliate-click GET]', err?.message || err)
+    // по-добре малко стари данни, отколкото грешка
+    if (memCache) return NextResponse.json(memCache.data, { headers })
     return NextResponse.json(
       { error: 'Статистиката не може да се изчисли', detail: err?.message },
-      { status: 500, headers: { 'Cache-Control': 'no-store' } }
+      { status: 500, headers }
     )
+  }
+}
+
+async function computeStats() {
+  const now = new Date()
+
+  const todayStr = toBulgarianDate(now)
+  const bgDate7  = bgDateNDaysAgo(now, 6)
+  const bgDate30 = bgDateNDaysAgo(now, 29)
+  const bgDate90 = bgDateNDaysAgo(now, 89)
+
+  const todayStartUtc = bulgarianDayStartUtc(todayStr)
+  const since7Utc     = bulgarianDayStartUtc(bgDate7)
+  const since30Utc    = bulgarianDayStartUtc(bgDate30)
+  const since90Utc    = bulgarianDayStartUtc(bgDate90)
+
+  const countSince = (sinceUtc?: string) => {
+    let q = supabaseAdmin
+      .from('affiliate_clicks')
+      .select('*', { count: 'exact', head: true })
+      .eq('is_internal', false)
+      .not('product_slug', 'is', null)
+      .neq('product_slug', '')
+      .neq('product_slug', '-')
+    if (sinceUtc) q = q.gte('created_at', sinceUtc)
+    return q
+  }
+
+  const [totalRes, last30Res, last7Res, todayRes, last90Res, detailRes] = await Promise.all([
+    countSince(),
+    countSince(since30Utc),
+    countSince(since7Utc),
+    countSince(todayStartUtc),
+    countSince(since90Utc),
+    fetchDetailRows(now.toISOString()),        // всички редове, за да е вярно „Общо“
+  ])
+
+  if (totalRes.error)  throw totalRes.error
+  if (detailRes.error) throw detailRes.error
+
+  const total      = totalRes.count   ?? 0
+  const total30    = last30Res.count  ?? 0
+  const total7     = last7Res.count   ?? 0
+  const totalToday = todayRes.count   ?? 0
+  const total90    = last90Res.count  ?? 0
+
+  const byPartner:      Record<string, number> = {}
+  const byProduct:      Record<string, number> = {}
+  const bySource:       Record<string, number> = {}
+  const productDetails: Record<string, { total: number; last90: number; last30: number; last7: number; today: number }> = {}
+  const byDay:          Record<string, number> = {}
+  const byHour:         Record<number, number> = {}
+  const slugsByPartner: Record<string, Set<string>> = {}
+
+  const slugPartner: Record<string, Record<string, number>> = {}
+  // категориите се разпознават по таблицата category_links; имената — от нея и от affiliate_products
+  const [cats, prods] = await Promise.all([
+    supabaseAdmin.from('category_links').select('slug, label'),
+    supabaseAdmin.from('affiliate_products').select('slug, name'),
+  ])
+  if (cats.error)  console.warn('[affiliate-click GET] category_links:', cats.error.message)
+  if (prods.error) console.warn('[affiliate-click GET] affiliate_products:', prods.error.message)
+  const names: Record<string, string> = {}
+  for (const p of prods.data || []) if (p.slug) names[p.slug] = p.name
+  const categorySlugs = new Set<string>()
+  for (const c of cats.data || []) if (c.slug) { categorySlugs.add(c.slug); names[c.slug] = c.label }
+  for (let h = 0; h < 24; h++) byHour[h] = 0
+
+  for (const click of detailRes.data || []) {
+    const rawSlug = click.product_slug
+    if (!rawSlug || rawSlug.trim() === '' || rawSlug === '-' || rawSlug === '(без slug)') continue
+
+    const clickDate = new Date(click.created_at)
+    const bgDay     = toBulgarianDate(clickDate)
+    const product   = rawSlug.trim()
+    const partner   = categorySlugs.has(product) ? 'category' : click.partner?.trim() || '(unknown)'
+    const source    = click.source?.trim() || '(direct)'
+
+    byPartner[partner] = (byPartner[partner] || 0) + 1
+    byProduct[product] = (byProduct[product] || 0) + 1
+    bySource[source]   = (bySource[source]   || 0) + 1
+
+    if (!slugsByPartner[partner]) slugsByPartner[partner] = new Set()
+    slugsByPartner[partner].add(product)
+    if (!slugPartner[product]) slugPartner[product] = {}
+    slugPartner[product][partner] = (slugPartner[product][partner] || 0) + 1
+
+    if (!productDetails[product]) {
+      productDetails[product] = { total: 0, last90: 0, last30: 0, last7: 0, today: 0 }
+    }
+    productDetails[product].total++
+
+    if (bgDay >= bgDate90) productDetails[product].last90++
+
+    if (bgDay >= bgDate30) productDetails[product].last30++
+    if (bgDay >= bgDate7)  productDetails[product].last7++
+
+    byDay[bgDay] = (byDay[bgDay] || 0) + 1
+
+    if (bgDay === todayStr) {
+      productDetails[product].today++
+      const hour = toBulgarianHour(clickDate)
+      byHour[hour] = (byHour[hour] || 0) + 1
+    }
+  }
+
+  const topProducts = Object.entries(productDetails)
+    .sort(([, a], [, b]) => b.last30 - a.last30)
+    .map(([slug, stats]) => {
+      // типът е партньорът с НАЙ-МНОГО кликове за този продукт
+      const partner = Object.entries(slugPartner[slug] || {}).sort((a, b) => b[1] - a[1])[0]?.[0] || null
+      return { slug, partner, ...stats }
+    })
+
+  const topPartners = Object.entries(byPartner)
+    .sort(([, a], [, b]) => b - a)
+    .slice(0, 10)
+    .map(([name, count]) => ({ name, count }))
+
+  const topSources = Object.entries(bySource)
+    .sort(([, a], [, b]) => b - a)
+    .map(([name, count]) => ({ name, count }))
+
+  const slugsByPartnerArr: Record<string, string[]> = {}
+  Object.entries(slugsByPartner).forEach(([p, s]) => {
+    slugsByPartnerArr[p] = Array.from(s)
+  })
+
+  const dailyChart = Array.from({ length: 90 }, (_, i) => {
+    const d     = new Date(now.getTime() - (89 - i) * 86400000)
+    const bgDay = toBulgarianDate(d)
+    return { date: bgDay.slice(5), count: byDay[bgDay] || 0 }
+  })
+
+  const currentBgHour = toBulgarianHour(now)
+  const hourlyChart = Array.from({ length: currentBgHour + 1 }, (_, h) => ({
+    hour:  h,
+    count: byHour[h] || 0,
+  }))
+
+  const byMonth: Record<string, number> = {}
+  for (const [day, n] of Object.entries(byDay)) byMonth[day.slice(0, 7)] = (byMonth[day.slice(0, 7)] || 0) + n
+  const monthlyChart = Object.entries(byMonth).sort().map(([date, count]) => ({ date, count }))
+
+  return {
+    total,
+    monthlyChart,
+    names,
+    clicks: (detailRes.data || []).map(r => [r.created_at, r.product_slug, r.source || '']),
+    last30days:  total30,
+    last7days:   total7,
+    today:       totalToday,
+    last90days:  total90,
+    byProduct,
+    byPartner,
+    bySource,
+    productDetails,
+    topProducts,
+    topPartners,
+    topSources,
+    dailyChart,
+    hourlyChart,
+    slugsByPartner: slugsByPartnerArr,
   }
 }

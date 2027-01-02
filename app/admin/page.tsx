@@ -128,7 +128,7 @@ export default function AdminPage() {
 
   const {
     orders, setOrders, leads, leadsFull, loadFullLeads, analytics, pageViews, stats,
-    loading, error, fetchAll,
+    loading, analyticsLoading, error, fetchAll,
     updateOrderStatus, updatePaymentStatus,
   } = useAdminData()
 
@@ -259,7 +259,7 @@ export default function AdminPage() {
           {tab === 'marketing'    && <MarketingTab />}
           {tab === 'faq'          && <FaqTab />}
           {tab === 'reviews'      && <ReviewsTab />}
-          {tab === 'analytics'    && <AnalyticsTab analytics={analytics} pageViews={pageViews} orders={orders} />}
+          {tab === 'analytics'    && <AnalyticsTab analytics={analytics} analyticsLoading={analyticsLoading} onRetry={fetchAll} pageViews={pageViews} orders={orders} />}
 
           {tab === 'settings' && (
             <>

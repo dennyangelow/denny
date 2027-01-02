@@ -436,6 +436,21 @@ export async function GET(req: NextRequest) {
   const lean   = searchParams.get('lean') === '1'
   const sinceDays = parseInt(searchParams.get('since_days') || '0', 10) || 0
 
+  // ?changed_since=<ISO> → само новите и променените поръчки + общият брой (за да се познае изтрита)
+  const changedSince = searchParams.get('changed_since')
+  if (changedSince) {
+    const since = new Date(changedSince)
+    if (isNaN(since.getTime())) return NextResponse.json({ error: 'Невалидна дата' }, { status: 400 })
+    const [changed, all] = await Promise.all([
+      supabaseAdmin.from('orders').select('*, order_items(*)')
+        .gte('updated_at', since.toISOString()).order('updated_at', { ascending: false }).limit(1000),
+      supabaseAdmin.from('orders').select('id', { count: 'exact', head: true }),
+    ])
+    const failed = changed.error || all.error
+    if (failed) return NextResponse.json({ error: failed.message }, { status: 500 })
+    return NextResponse.json({ orders: changed.data, total_all: all.count })
+  }
+
   let query = supabaseAdmin
     .from('orders')
     .select(lean ? '*' : '*, order_items(*)', { count: 'exact' })

@@ -33,7 +33,7 @@ import { computeCustomerStats } from './customerStats'
 import {
   type Range, getRangeLabel, calcTrend,
   filterByRange, buildRevenueChart, getXAxisInterval,
-  toBulgarianDateStr, bgDateNDaysAgo, toBulgarianHour, getCurrentBulgarianHour,
+  toBulgarianDateStr, bgDateNDaysAgo, toBulgarianHour, getCurrentBulgarianHour, bgKey,
 } from './rangeUtils'
 
 interface Props {
@@ -94,7 +94,6 @@ const STATUS_PIE_COLOR: Record<string, string> = {
   delivered:'#16a34a', cancelled:'#ef4444',
 }
 
-const bgKey = (d: Date | string) => new Date(d).toLocaleString('sv-SE', { timeZone: 'Europe/Sofia' })
 
 // Quick top-bar stat pill
 function QuickStat({ icon, label, value, color }: { icon:string; label:string; value:string|number; color:string }) {
@@ -239,7 +238,11 @@ function getAffClicksForRange(analytics: AffiliateAnalytics|null, range: Range):
   if (range===30)    return { value:analytics.last30days ?? 0, approx:false }
   if (range===90)    return { value:analytics.last90days ?? analytics.last30days ?? 0, approx:!analytics.last90days }
   if (range==='all') return { value:analytics.total      ?? 0, approx:false }
-  return { value:analytics.total??0, approx:false }
+  // 365 дни: смята се от датите на кликовете
+  const times = (analytics as AffiliateAnalytics & { times?: string[] }).times
+  if (!times) return { value:analytics.total??0, approx:true }
+  const from = bgDateNDaysAgo(new Date(), 364)
+  return { value:times.filter(t => bgKey(t).slice(0,10) >= from).length, approx:false }
 }
 
 // ─── Main component ───────────────────────────────────────────────────────────

@@ -6,8 +6,8 @@ export const OUTCOMES: Record<string, string> = {
   answered: 'Вдигна', no_answer: 'Не вдигна', callback: 'Обратно обаждане', not_interested: 'Не се интересува',
 }
 export const CHANGED = 'customers:changed'
-export const bgDay = (plus = 0) =>
-  new Date(Date.now() + plus * 86_400_000).toLocaleDateString('en-CA', { timeZone: 'Europe/Sofia' })
+const dayFmt = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Sofia' })
+export const bgDay = (plus = 0) => dayFmt.format(new Date(Date.now() + plus * 86_400_000))
 
 export const btn: React.CSSProperties = {
   fontSize: 12, fontWeight: 600, background: '#fff', border: '1px solid #e5e7eb', borderRadius: 8,

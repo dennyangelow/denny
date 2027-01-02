@@ -36,23 +36,36 @@ export function getRangeLabel(range: Range): string {
 // България е UTC+2 зима / UTC+3 лято (DST).
 // Всички сравнения "днес" и "преди N дни" трябва да ползват БГ локалното време.
 
+// ✅ v6: форматерите се създават веднъж. toLocale*String с timeZone прави нов при всяко
+//    извикване и при хиляди редове блокираше браузъра.
+const TZ = 'Europe/Sofia'
+const dateFmt = new Intl.DateTimeFormat('en-CA', { timeZone: TZ })
+const hourFmt = new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hour: '2-digit', hour12: false })
+const keyFmt  = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', second: '2-digit',
+})
+// format() хвърля при невалидна дата, а toLocale*String връщаше "Invalid Date"
+const safe = (f: Intl.DateTimeFormat, d: Date) => (isNaN(d.getTime()) ? 'Invalid Date' : f.format(d))
+
+/** "yyyy-mm-dd hh:mm:ss" в БГ timezone */
+export function bgKey(d: Date | string): string {
+  return safe(keyFmt, new Date(d))
+}
+
 /**
  * Връща "yyyy-mm-dd" за дадена дата в БГ timezone.
  * Ако d не е подаден, ползва текущия момент.
  */
 export function toBulgarianDateStr(d?: Date): string {
-  const date = d ?? new Date()
-  // 'bg-BG' locale с 'Europe/Sofia' timezone — работи навсякъде
-  return date.toLocaleDateString('en-CA', { timeZone: 'Europe/Sofia' })
-  // en-CA дава ISO формат yyyy-mm-dd директно
+  return safe(dateFmt, d ?? new Date())
 }
 
 /**
  * Връща час (0-23) в БГ timezone за дадена дата.
  */
 export function toBulgarianHour(d: Date): number {
-  const str = d.toLocaleTimeString('en-GB', { timeZone: 'Europe/Sofia', hour: '2-digit', hour12: false })
-  return parseInt(str.slice(0, 2), 10)
+  return parseInt(safe(hourFmt, d).slice(0, 2), 10)
 }
 
 /**
@@ -120,7 +133,7 @@ export function getPrevCutoff(range: Range): { start: string; end: string } | nu
  * Пример: "2024-06-15T22:30:00.000Z" → "2024-06-16" (в UTC+3 летно)
  */
 function getLocalDateFromCreatedAt(created_at: string): string {
-  return new Date(created_at).toLocaleDateString('en-CA', { timeZone: 'Europe/Sofia' })
+  return toBulgarianDateStr(new Date(created_at))
 }
 
 /** Филтрира масив по range, с правилни БГ дати */

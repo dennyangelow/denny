@@ -182,6 +182,32 @@ const fetchLeanLeads = () => fetchAllPaged<Lead>('/api/leads?lean=1', 'leads', 1
 // Зарежда ВСИЧКИ поръчки (route-ът кепва limit на 1000 → пагинация).
 const fetchAllOrders = () => fetchAllPaged<Order>('/api/orders', 'orders', 1000, 50, 'orders')
 
+// ── Само новите и променените поръчки ────────────────────────────────────────
+const OVERLAP_MS = 2 * 60_000   // застъпване, за да не се изпусне запис на границата
+
+// Връща обновения списък или null → трябва пълно зареждане (изтрита поръчка, твърде много промени).
+export function mergeOrders(current: Order[], changed: Order[], total: number): Order[] | null {
+  if (changed.length >= 1000) return null
+  const byId = new Map(current.map(o => [o.id, o]))
+  let dirty = false
+  for (const o of changed) {
+    if (JSON.stringify(byId.get(o.id)) !== JSON.stringify(o)) { byId.set(o.id, o); dirty = true }
+  }
+  if (byId.size !== total) return null
+  if (!dirty) return current
+  return Array.from(byId.values()).sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))
+}
+
+async function fetchOrderChanges(current: Order[]): Promise<Order[] | null> {
+  const newest = current.reduce((max, o) => Math.max(max, Date.parse(o.updated_at) || 0), 0)
+  if (!newest) return null
+  const since = new Date(newest - OVERLAP_MS).toISOString()
+  const res = await getJson<{ orders: Order[]; total_all?: number }>(
+    `/api/orders?changed_since=${encodeURIComponent(since)}`, 'поръчки (промени)')
+  if (res.total_all == null) return null
+  return mergeOrders(current, res.orders, res.total_all)
+}
+
 // ── Статистики, изчислени от текущите данни ──────────────────────────────────
 export function computeAdminStats(orders: Order[], leads: Lead[], pv: PageViewStats | null, leadsTotal = 0): AdminStats {
   const now       = new Date()
@@ -234,6 +260,7 @@ export function useAdminData() {
   const [pageViews, setPageViews] = useState<PageViewStats | null>(null)
   const [loading, setLoading]     = useState(true)
   const [pageViewsLoading, setPageViewsLoading] = useState(true)
+  const [analyticsLoading, setAnalyticsLoading] = useState(true)
   const [error, setError]         = useState<string | null>(null)
   const [warnings, setWarnings]   = useState<string[]>([])
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null)
@@ -245,15 +272,19 @@ export function useAdminData() {
   const lastLeadsAt      = useRef(0)
   const leadsFullRef     = useRef(false)
   const leadsFullBusy    = useRef(false)
+  const ordersRef        = useRef<Order[]>([])
+  const fullOrdersLoaded = useRef(false)
+  useEffect(() => { ordersRef.current = orders }, [orders])
 
   // ✅ Статистиките следват състоянието веднага (изтриване/смяна на статус → без чакане на рефреш)
   const stats = useMemo(() => computeAdminStats(orders, leads, pageViews, leadsTotal), [orders, leads, pageViews, leadsTotal])
 
-  const load = useCallback(async (withLeads: boolean) => {
+  const load = useCallback(async (withLeads: boolean, onlyChanges = false) => {
     if (inFlight.current) return                      // не застъпваме заявки
     inFlight.current = true
     if (!initialFetchDone.current) setLoading(true)
     setPageViewsLoading(true)
+    setAnalyticsLoading(true)
 
     const warn: string[]                = []
     const timings: Record<string, number> = {}
@@ -281,8 +312,19 @@ export function useAdminData() {
         }
         // Фаза 2: пълният списък с артикулите
         try {
+          // Авто-рефрешът тегли само промените; при нужда минава на пълно зареждане
+          if (onlyChanges && fullOrdersLoaded.current) {
+            const merged = await timed('ordersChanges', fetchOrderChanges(ordersRef.current))
+            if (!mounted.current) return
+            if (merged) {
+              if (merged !== ordersRef.current) setOrders(merged)
+              setError(null)
+              return
+            }
+          }
           const full = await timed('orders', fetchAllOrders())
           if (!mounted.current) return
+          fullOrdersLoaded.current = true
           setOrders(full)
           setError(null)
         } catch (reason) {
@@ -315,12 +357,16 @@ export function useAdminData() {
         : Promise.resolve()
 
       const affTask = timed('affiliate', withRetry(() => getJson<AffiliateAnalytics>('/api/analytics/affiliate-click', 'афилиейт кликове'))).then(
-        value => { if (mounted.current) setAnalytics(value) },
+        value => {
+          // датите идват в clicks — сървърът не ги праща втори път като отделен списък
+          const clicks = (value as AffiliateAnalytics & { clicks?: [string, string, string][] }).clicks
+          if (mounted.current) setAnalytics({ ...value, times: clicks?.map(c => c[0]) } as AffiliateAnalytics)
+        },
         reason => {
           console.warn('[useAdminData] affiliate:', reason)
           warn.push(msg(reason, 'афилиейт кликове'))
         },
-      )
+      ).finally(() => { if (mounted.current) setAnalyticsLoading(false) })
 
       const pvTask = timed('pageViews', withRetry(() => getJson<PageViewStats>('/api/analytics/page-view', 'посещения'))).then(
         value => { if (mounted.current) setPageViews(value) },
@@ -345,7 +391,7 @@ export function useAdminData() {
     } finally {
       inFlight.current = false
       initialFetchDone.current = true
-      if (mounted.current) { setLoading(false); setPageViewsLoading(false) }
+      if (mounted.current) { setLoading(false); setPageViewsLoading(false); setAnalyticsLoading(false) }
     }
   }, [])
 
@@ -360,7 +406,7 @@ export function useAdminData() {
     const tick = () => {
       if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return
       if (!initialFetchDone.current) return
-      load(Date.now() - lastLeadsAt.current >= LEADS_REFRESH_MS)
+      load(Date.now() - lastLeadsAt.current >= LEADS_REFRESH_MS, true)
     }
     const id = setInterval(tick, REFRESH_MS)
     // Връщане в таба след дълго отсъствие → веднага свежи данни
@@ -427,7 +473,7 @@ export function useAdminData() {
 
   return {
     orders, leads, leadsTotal, leadsFull, leadsFullLoading, loadFullLeads, analytics, pageViews, stats,
-    loading, pageViewsLoading, error, warnings, lastUpdated,
+    loading, pageViewsLoading, analyticsLoading, error, warnings, lastUpdated,
     fetchAll, setOrders,
     updateOrderStatus, updatePaymentStatus,
   }

@@ -13,7 +13,7 @@
 //   4. PageViews summary: добавен "1 год" card с last365; "Всичко" вече е отделно от 365д
 //   5. pv-summary-grid: 6 карти (3 колони × 2 реда)
 
-import { useMemo, useState, useEffect, useCallback } from 'react'
+import { useMemo, useState, useEffect } from 'react'
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
   PieChart, Pie, Cell, Legend, AreaChart, Area,
@@ -28,7 +28,7 @@ import {
   type Range, RANGE_OPTIONS, getRangeLabel, calcTrend,
   filterByRange, buildRevenueChart, getXAxisInterval,
   toBulgarianDateStr, toBulgarianHour, getCurrentBulgarianHour,
-  bgDateNDaysAgo,
+  bgDateNDaysAgo, bgKey,
 } from './rangeUtils'
 
 export type { Range }
@@ -40,6 +40,8 @@ interface Props {
   analytics: AffiliateAnalytics | null
   pageViews: PageViewStats | null
   orders:    Order[]
+  analyticsLoading: boolean
+  onRetry:   () => void
 }
 
 interface AffiliateDetail {
@@ -166,7 +168,11 @@ function getUniqueVisitsForRange(pageViews: PageViewStats | null, range: Range):
   return pageViews.unique ?? 0   // all
 }
 
-const bgKey = (d: Date | string) => new Date(d).toLocaleString('sv-SE', { timeZone: 'Europe/Sofia' })
+// 1 година = кликовете от последните 365 дни (преди се показваха всички за цялото време)
+function countLastYear(times: string[]): number {
+  const from = bgDateNDaysAgo(new Date(), 364)
+  return times.filter(t => bgKey(t).slice(0, 10) >= from).length
+}
 
 // ─── Получени affiliate комисионни (от earnings_log) ─────────────────────────
 function AffEarnings({ range, times, format }: { range: Range; times?: string[]; format: (n: number) => string }) {
@@ -500,7 +506,7 @@ function getAffClicks(aff: AffiliateDetail | null, analytics: AffiliateAnalytics
   if (range === 'all') return aff.total
   if (range === 90)    return aff.last90days ?? aff.last30days
   // range === 365
-  return aff.total
+  return aff.times ? countLastYear(aff.times) : aff.total
 }
 
 // ✅ FIX #4: Ползва toBulgarianDateStr вместо .toISOString() (UTC) за филтриране на дати
@@ -550,37 +556,22 @@ function getAffBar(
 
   return Object.entries(pd)
     .map(([name, v]) => ({ name, value: getValue(v) }))
+    .filter(p => p.value > 0)          // без празна графика, когато няма кликове за периода
     .sort((a, b) => b.value - a.value)
     .slice(0, 10)
 }
 
 // ─── Главен компонент ─────────────────────────────────────────────────────────
 
-export function AnalyticsTab({ analytics, pageViews, orders }: Props) {
+export function AnalyticsTab({ analytics, analyticsLoading, onRetry, pageViews, orders }: Props) {
   const { fmt: formatPrice, symbol: currencySymbol } = useCurrency()
   const [range, setRange]             = useState<Range>(30)
-  const [affDetails, setAffDetails]   = useState<AffiliateDetail | null>(null)
-  const [affLoading, setAffLoading]   = useState(true)
-  // ✅ FIX #6: Error state за affiliate fetch
-  const [affFetchError, setAffFetchError] = useState(false)
+  // Кликовете идват от useAdminData — табът не ги тегли втори път
+  const affDetails      = analytics as unknown as AffiliateDetail | null
+  const affLoading      = !analytics && analyticsLoading
+  const affFetchError   = !analytics && !analyticsLoading
   const [picked, setPicked] = useState<string | null>(null)   // натиснато стълбче
   useEffect(() => { setPicked(null) }, [range])
-
-  // ✅ FIX #6: useCallback за по-чист effect
-  const loadAffDetails = useCallback(() => {
-    setAffLoading(true)
-    setAffFetchError(false)
-    fetch('/api/analytics/affiliate-click')
-      .then(r => {
-        if (!r.ok) throw new Error(`status ${r.status}`)
-        return r.json()
-      })
-      .then(data => { if (data) setAffDetails(data) })
-      .catch(() => { setAffFetchError(true) })
-      .finally(() => setAffLoading(false))
-  }, [])
-
-  useEffect(() => { loadAffDetails() }, [loadAffDetails])
 
   const filteredOrders = useMemo(() => filterByRange(orders, range),    [orders, range])
   // Предишният период със същата дължина, до същия час (БГ). За „Всичко“ няма с какво да се сравни.
@@ -622,13 +613,16 @@ export function AnalyticsTab({ analytics, pageViews, orders }: Props) {
   const revenueCompare = useMemo(() => {
     if (!hasPrevOrd || range === 'all' || range === 365) return revenueChart
     const now = new Date()
+    const sums = new Map<string | number, number>()
+    for (const o of prevOrders) {
+      if (o.status === 'cancelled') continue
+      const t = new Date(o.created_at)
+      const k = range === 1 ? toBulgarianHour(t) : toBulgarianDateStr(t)
+      sums.set(k, (sums.get(k) ?? 0) + Number(o.total))
+    }
     return revenueChart.map((point, i) => {
       const day = range === 1 ? '' : bgDateNDaysAgo(now, range * 2 - 1 - i)
-      const prev = prevOrders
-        .filter(o => o.status !== 'cancelled' && (range === 1
-          ? toBulgarianHour(new Date(o.created_at)) === i
-          : toBulgarianDateStr(new Date(o.created_at)) === day))
-        .reduce((sum, o) => sum + Number(o.total), 0)
+      const prev = sums.get(range === 1 ? i : day) ?? 0
       return { ...point, prev }
     })
   }, [revenueChart, prevOrders, hasPrevOrd, range])
@@ -1064,7 +1058,7 @@ export function AnalyticsTab({ analytics, pageViews, orders }: Props) {
         }}>
           <span>⚠️ Грешка при зареждане на affiliate данни от API.</span>
           <button
-            onClick={loadAffDetails}
+            onClick={onRetry}
             style={{ padding:'4px 12px', borderRadius:6, border:'1px solid #fecdd3', background:'#fff', color:'#9f1239', fontSize:11, fontWeight:700, cursor:'pointer' }}
           >
             Опитай отново

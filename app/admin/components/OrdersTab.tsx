@@ -364,7 +364,7 @@ export function OrdersTab({ orders, onStatusChange, onPaymentChange, initialOrde
   function bgNDaysAgo(days: number): string {
     const utcMid = new Date(todayBg + 'T00:00:00Z')
     utcMid.setUTCDate(utcMid.getUTCDate() - days)
-    return new Date(utcMid).toLocaleDateString('en-CA', { timeZone: 'Europe/Sofia' })
+    return toBulgarianDateStr(utcMid)
   }
 
   const activeDateRange = useMemo((): { start: string | null; end: string | null } => {
@@ -474,7 +474,7 @@ export function OrdersTab({ orders, onStatusChange, onPaymentChange, initialOrde
       .filter(o => filter === 'all' || o.status === filter)
       .filter(o => {
         if (!start && !end) return true
-        const d = new Date(o.created_at).toLocaleDateString('en-CA', { timeZone: 'Europe/Sofia' })
+        const d = toBulgarianDateStr(new Date(o.created_at))
         if (start && d < start) return false
         if (end   && d > end)   return false
         return true
