@@ -1394,6 +1394,27 @@ export default async function HomePage() {
               />
             </div>
 
+            <FadeIn>
+              <div style={{ marginTop: 18, marginBottom: 6, background: '#f7fdf9', border: '1px solid #d1fae5', borderRadius: 16 }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 0, padding: '9px 16px', rowGap: 6 }}>
+                  {[
+                    { icon: '🚚', text: `Безплатна доставка при 10л+ (за Atlas Terra)`, color: '#16a34a' },
+                    { icon: '💵', text: 'Плащане при доставка', color: '#2563eb' },
+                    { icon: '⚡', text: 'Експресна пратка 1–2 дни', color: '#d97706' },
+                    { icon: '📞', text: 'Лична консултация безплатно', color: '#7c3aed' },
+                  ].map((item, idx) => (
+                    <div key={item.text} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '4px 16px', position: 'relative' }}>
+                      {idx > 0 && <div style={{ position: 'absolute', left: 0, top: '15%', bottom: '15%', width: 1, background: '#e5e7eb' }} />}
+                      <div style={{ fontSize: 14, lineHeight: 1, flexShrink: 0 }}>
+                        {item.icon}
+                      </div>
+                      <span style={{ fontSize: 12.5, color: '#6b7280', fontWeight: 600, whiteSpace: 'nowrap' }}>{item.text}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </FadeIn>
+
             {/* 🎁 Активни оферти и пакети — обща витрина, извън drawer-а на количката */}
             {atlasProducts.length > 0 && (
               <FadeIn>
@@ -1485,27 +1506,6 @@ export default async function HomePage() {
               </div>
             )}
 
-            <FadeIn>
-              <div style={{ marginTop: 20, borderRadius: 18, background: 'linear-gradient(135deg, #f9fafb 0%, #f3f4f6 100%)', border: '1px solid #e5e7eb', boxShadow: '0 2px 16px rgba(0,0,0,0.05)', overflow: 'hidden', position: 'relative' }}>
-                <div style={{ height: 3, background: 'linear-gradient(90deg, #d1fae5, #16a34a, #d1fae5)', position: 'absolute', top: 0, left: 0, right: 0 }} />
-                <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 0, padding: '14px 20px 12px' }}>
-                  {[
-                    { icon: '🚚', text: `Безплатна доставка при 10л+ (за Atlas Terra)`, color: '#16a34a' },
-                    { icon: '💵', text: 'Плащане при доставка', color: '#2563eb' },
-                    { icon: '⚡', text: 'Експресна пратка 1–2 дни', color: '#d97706' },
-                    { icon: '📞', text: 'Лична консултация безплатно', color: '#7c3aed' },
-                  ].map((item, idx) => (
-                    <div key={item.text} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '4px 16px', position: 'relative' }}>
-                      {idx > 0 && <div style={{ position: 'absolute', left: 0, top: '15%', bottom: '15%', width: 1, background: '#e5e7eb' }} />}
-                      <div style={{ width: 28, height: 28, borderRadius: 8, background: item.color + '15', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 14, flexShrink: 0 }}>
-                        {item.icon}
-                      </div>
-                      <span style={{ fontSize: 12.5, color: '#374151', fontWeight: 600, whiteSpace: 'nowrap' }}>{item.text}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </FadeIn>
           </div>
         </section>
       )}
